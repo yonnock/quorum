@@ -46,7 +46,9 @@ func TestReviewPromptCarriesRepositoryRules(t *testing.T) {
 
 func TestReviewPromptCarriesTheFocusOfAFollowUp(t *testing.T) {
 	got := reviewPrompt(spec.ReviewTask{BaseRef: "0123abc", Previous: "- the crumb tray leaks"}, "diff")
-	if !strings.Contains(got, "up to commit 0123abc") || !strings.Contains(got, "- the crumb tray leaks") {
+	if !strings.Contains(got, "and any earlier Blocker or Critical findings") ||
+		!strings.Contains(got, "even in untouched code") ||
+		!strings.Contains(got, "up to commit 0123abc") || !strings.Contains(got, "- the crumb tray leaks") {
 		t.Errorf("the prompt does not carry the earlier report: %s", got)
 	}
 }

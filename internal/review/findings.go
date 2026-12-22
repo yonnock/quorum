@@ -352,3 +352,46 @@ func headings(text string) map[string]bool {
 	}
 	return out
 }
+
+// MergeNonblocking keeps the whole review authoritative for blocking findings
+// while carrying over distinct Suggestions and Questions from the same head.
+func (f *Findings) MergeNonblocking(whole, followUp string) string {
+	whole = mergeSection(whole, followUp, "Suggestions")
+	whole = mergeSection(whole, followUp, "Questions")
+	f.Suggestions = countSection(whole, "Suggestions")
+	f.Questions = countSection(whole, "Questions")
+	return whole
+}
+
+func mergeSection(whole, followUp, heading string) string {
+	extra, _ := sectionFindings(followUp, heading)
+	if len(extra) == 0 {
+		return whole
+	}
+	items, _ := sectionFindings(whole, heading)
+	seen := make(map[string]bool)
+	var merged []string
+	for _, item := range append(items, extra...) {
+		key := strings.Join(strings.Fields(item[1:]), " ")
+		if !seen[key] {
+			merged = append(merged, item)
+			seen[key] = true
+		}
+	}
+	lines := strings.Split(whole, "\n")
+	var out []string
+	inside, written := false, false
+	for _, line := range lines {
+		if m := headingRe.FindStringSubmatch(line); m != nil {
+			inside = strings.EqualFold(strings.TrimSpace(m[1]), heading)
+			if inside && !written {
+				out = append(out, line, "", strings.Join(merged, "\n"), "")
+				written = true
+			}
+		}
+		if !inside {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}

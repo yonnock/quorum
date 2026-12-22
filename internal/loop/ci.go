@@ -157,12 +157,14 @@ func (r *run) finishReview(round int) (review.Findings, string, error) {
 			// agent's fallback for a stale cross-poll resume.
 			r.rep.Info(fmt.Sprintf("resume of %s failed (%v); retrying once with a fresh reviewer fan-out", br.resume, out.err))
 			r.startReviewWith(round, "")
-			out = r.waitReview(r.review, fmt.Sprintf("Review round %d (fresh)", round))
+			br = r.review
+			out = r.waitReview(br, fmt.Sprintf("Review round %d (fresh)", round))
 			r.review = nil
 		} else if resumeDir, ok := resumableRunDir(out.err); ok {
 			r.rep.Info(fmt.Sprintf("review round %d failed (%v); retrying once with its completed reviewer output", round, out.err))
 			r.startReviewWith(round, resumeDir)
-			out = r.waitReview(r.review, fmt.Sprintf("Review round %d (resumed)", round))
+			br = r.review
+			out = r.waitReview(br, fmt.Sprintf("Review round %d (resumed)", round))
 			r.review = nil
 		}
 		if out.err != nil {

@@ -12,7 +12,7 @@ import (
 	"github.com/yungweng/quorum/internal/target"
 )
 
-const runTargetSchema = 2
+const runTargetSchema = 3
 
 // runTarget preserves the target contract that produced a run's reviewer
 // outputs. A resume must aggregate and publish under that same contract.
@@ -27,7 +27,8 @@ type runTarget struct {
 	// LocalHead pins the exact unpushed commit a local-head run reviewed. A
 	// resume must review that same commit again rather than re-resolving the
 	// branch from origin, which never had it.
-	LocalHead string `json:"local_head,omitempty"`
+	LocalHead string    `json:"local_head,omitempty"`
+	Previous  *Previous `json:"previous,omitempty"`
 }
 
 func (r *Runner) resolveRunTarget(ctx context.Context, o *Options) (target.Target, runPaths, error) {
@@ -106,6 +107,7 @@ func (r *Runner) resolveRunTarget(ctx context.Context, o *Options) (target.Targe
 func newRunTarget(o Options, tgt target.Target, baseBranch string) runTarget {
 	meta := runTarget{
 		Schema:     runTargetSchema,
+		Previous:   o.Previous,
 		Repo:       o.Repo,
 		Number:     tgt.PR.Number,
 		Branch:     tgt.PR.HeadRefName,
@@ -125,6 +127,10 @@ func newRunTarget(o Options, tgt target.Target, baseBranch string) runTarget {
 func applyRunTarget(o *Options, meta runTarget) error {
 	if err := meta.validate(); err != nil {
 		return err
+	}
+	// A whole review cannot reuse a follow-up panel, or vice versa.
+	if (o.Previous == nil) != (meta.Previous == nil) || (o.Previous != nil && *o.Previous != *meta.Previous) {
+		return fmt.Errorf("resume run used a different review scope")
 	}
 	if o.Repo != meta.Repo {
 		return fmt.Errorf("resume run belongs to %s, not %s", meta.Repo, o.Repo)

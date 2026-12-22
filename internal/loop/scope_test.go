@@ -29,6 +29,9 @@ func scopeRun(t *testing.T, maxIter int, blockers []int, onReview func(f *baseUp
 		since := ""
 		if o.Previous != nil {
 			since = o.Previous.HeadSHA
+			if o.Previous.TargetSHA != o.HeadSHA {
+				t.Errorf("follow-up pinned to %s, want %s", o.Previous.TargetSHA, o.HeadSHA)
+			}
 			if o.Previous.Report != "report of "+since {
 				t.Errorf("review %d carries %q, want the report of %s", n+1, o.Previous.Report, since)
 			}
@@ -182,5 +185,87 @@ func TestStandingRulesHandTheQuickCheckToTheSession(t *testing.T) {
 	target.quickCheck = ""
 	if strings.Contains(standingRules(target, true, ""), "Quick check") {
 		t.Error("the rules announce a quick check that is not configured")
+	}
+}
+
+func TestAcceptedFollowUpRebuttalGetsWholeReviewInLastRound(t *testing.T) {
+	t.Run("online", func(t *testing.T) { checkFollowUpRebuttal(t, false, 0, nil) })
+	t.Run("offline", func(t *testing.T) { checkFollowUpRebuttal(t, true, 0, nil) })
+	t.Run("new finding", func(t *testing.T) { checkFollowUpRebuttal(t, true, 1, nil) })
+	t.Run("review error", func(t *testing.T) { checkFollowUpRebuttal(t, true, 0, review.ErrHeadDrifted) })
+}
+
+func checkFollowUpRebuttal(t *testing.T, offline bool, wholeCritical int, wholeErr error) {
+	f := newBaseUpdateRepo(t)
+	const dispute = "DISPUTED FINDINGS:\n1. The check already exists."
+	fixer := &scriptedFixer{steps: []func() string{
+		func() string {
+			f.git(f.worktree, "commit", "--allow-empty", "-qm", "Fix the first finding")
+			return "Fixed."
+		},
+		func() string { return dispute },
+		func() string { return dispute },
+		func() string {
+			f.git(f.worktree, "commit", "--allow-empty", "-qm", "Fix the new finding")
+			return "Fixed the new finding."
+		},
+	}}
+	var scopes, heads []string
+	reviewer := reviewerFunc(func(_ context.Context, o review.Options) (*review.Result, error) {
+		since := ""
+		if o.Previous != nil {
+			since = o.Previous.HeadSHA
+		}
+		scopes, heads = append(scopes, since), append(heads, o.HeadSHA)
+		findings := review.Findings{HeadSHA: o.HeadSHA, Critical: 1}
+		comment := "## Critical\n- Check missing."
+		if len(heads) == 3 && wholeErr != nil {
+			return nil, wholeErr
+		}
+		if len(heads) == 3 && wholeCritical == 0 {
+			findings.Critical = 0
+			comment = "## Critical\nNone."
+		}
+		return &review.Result{Findings: findings, CommentBody: comment}, nil
+	})
+	r := f.run(reviewer, 2)
+	r.o.Offline = offline
+	r.o.DivergenceScan = wholeCritical == 0
+	r.fixer, r.msgDir = fixer, t.TempDir()
+	res, err := r.execute()
+	wantScopes(t, scopes, heads, false, true, false)
+	if wholeErr != nil {
+		if !errors.Is(err, wholeErr) || res.Converged {
+			t.Fatalf("whole review error lost: %+v, %v", res, err)
+		}
+		return
+	}
+	if wholeCritical > 0 {
+		if !errors.Is(err, ErrNotConverged) || res.Converged || res.DisputeAccepted || fixer.calls != 4 {
+			t.Fatalf("new finding ignored: %+v, %v", res, err)
+		}
+		return
+	}
+	if err != nil || !res.Converged || !res.DisputeAccepted || !strings.Contains(res.DisputeText, "already exists") || res.LastFindings.Blocking() != 0 {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	trace := r.divergenceTrace.Rounds[1].DisputedFollowUp
+	if trace == nil || trace.Fix == nil || !strings.Contains(trace.Fix.Response, "already exists") {
+		t.Fatalf("missing rebuttal trace: %+v", trace)
+	}
+}
+
+func TestWholeReviewKeepsDistinctFollowUpNotesForTriage(t *testing.T) {
+	const prefix = "## Summary\nReport\n## Blockers\nNone.\n## Critical\nNone.\n## Suggestions\n"
+	const follow = prefix + "- Shared\n- Extra\n  with detail\n## Questions\n- Why?"
+	const whole = prefix + "* Shared\n- Another\n## Questions\nNone."
+	f := newBaseUpdateRepo(t)
+	r := f.run(reviewerFunc(func(_ context.Context, o review.Options) (*review.Result, error) {
+		return &review.Result{Findings: review.Findings{HeadSHA: o.HeadSHA, Suggestions: 2}, CommentBody: whole}, nil
+	}), 2)
+	r.coverage = coverage{head: f.featureSHA, report: follow, followUp: true, whole: 1}
+	got, body, err := r.reviewWhole(2)
+	if err != nil || got.Suggestions != 3 || got.Questions != 1 || strings.Count(body, "Shared") != 1 || !strings.Contains(body, "Extra\n  with detail") || !strings.Contains(body, "- Why?") || strings.Contains(body, "## Questions\nNone.") || r.coverage.report != body {
+		t.Fatalf("merged findings = %+v, %v\n%s", got, err, body)
 	}
 }

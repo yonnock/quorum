@@ -158,3 +158,14 @@ esac
 		t.Fatalf("a moved base did not surface as a note: %q", note)
 	}
 }
+
+func TestFollowUpRefusesRewriteBeforeTargetResolution(t *testing.T) {
+	r := &Runner{Git: fakeReviewGit(t)}
+	tgt := targetForTest(0, true)
+	tgt.PR.HeadRefOid = "head-sha" // metadata and fetch agree, but not with the loop
+	o := Options{RepoRoot: t.TempDir(), Previous: &Previous{HeadSHA: "earlier", TargetSHA: "original", Report: "a finding"}}
+	_, _, err := r.checkout(context.Background(), o, runPaths{}, tgt, "main", "origin/main")
+	if !errors.Is(err, ErrHeadDrifted) {
+		t.Fatalf("checkout error = %v, want head drift", err)
+	}
+}

@@ -169,8 +169,9 @@ type Options struct {
 
 // Previous is the review a follow-up review builds on.
 type Previous struct {
-	HeadSHA string // the head it covered, an ancestor of the one under review
-	Report  string // its verified report
+	HeadSHA   string `json:"head_sha"`   // the head it covered
+	TargetSHA string `json:"target_sha"` // the descendant checked when selecting this scope
+	Report    string `json:"report"`     // its verified report
 }
 
 type Result struct {
@@ -488,6 +489,9 @@ func (r *Runner) checkout(ctx context.Context, o Options, run runPaths, tgt targ
 		if err != nil {
 			return "", "", err
 		}
+		if o.Previous != nil && (head != o.Previous.TargetSHA || head != pr.HeadRefOid) {
+			return "", "", fmt.Errorf("%w: follow-up checkout %s does not match expected head %s and resolved head %s", ErrHeadDrifted, head, o.Previous.TargetSHA, pr.HeadRefOid)
+		}
 		return base, head, nil
 	}
 
@@ -528,6 +532,9 @@ func (r *Runner) checkout(ctx context.Context, o Options, run runPaths, tgt targ
 	// reporting another.
 	if head != pr.HeadRefOid {
 		return "", "", fmt.Errorf("fetched target head %s differs from resolved metadata %s", head, pr.HeadRefOid)
+	}
+	if o.Previous != nil && head != o.Previous.TargetSHA {
+		return "", "", fmt.Errorf("%w: follow-up expected %s, fetched %s", ErrHeadDrifted, o.Previous.TargetSHA, head)
 	}
 	if err := r.Git.WorktreeAdd(ctx, o.RepoRoot, run.worktree, head); err != nil {
 		return "", "", err
@@ -1031,8 +1038,8 @@ func (o Options) validate() error {
 	if o.LocalHead && (o.Branch == "" || o.HeadSHA == "" || o.BaseBranch == "") {
 		return fmt.Errorf("a local head review needs a branch, a head SHA and a base branch")
 	}
-	if o.Previous != nil && (o.Previous.HeadSHA == "" || o.Previous.Report == "") {
-		return fmt.Errorf("a follow-up review needs the head and the report of the previous one")
+	if o.Previous != nil && (o.Previous.HeadSHA == "" || o.Previous.TargetSHA == "" || o.Previous.Report == "") {
+		return fmt.Errorf("a follow-up review needs the target head, the previous head and the report of the previous one")
 	}
 	return nil
 }

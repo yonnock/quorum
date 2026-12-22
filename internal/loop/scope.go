@@ -1,6 +1,8 @@
 package loop
 
 import (
+	"fmt"
+
 	"github.com/yungweng/quorum/internal/review"
 )
 
@@ -64,7 +66,7 @@ func (r *run) previousReview() *review.Previous {
 	if after, err := r.p.Git.MergeBase(r.ctx, r.worktree, base, head); err != nil || after != before {
 		return nil
 	}
-	return &review.Previous{HeadSHA: c.head, Report: c.report}
+	return &review.Previous{HeadSHA: c.head, TargetSHA: head, Report: c.report}
 }
 
 // reviewWhole runs the review of the whole change that follows a clean review
@@ -72,5 +74,15 @@ func (r *run) previousReview() *review.Previous {
 func (r *run) reviewWhole(round int) (review.Findings, string, error) {
 	r.rep.Info("the latest fixes are clean; reviewing the whole change once more")
 	r.wholeNext = true
-	return r.finishReview(round)
+	followUp := r.coverage
+	findings, comment, err := r.finishReview(round)
+	if err != nil {
+		return findings, comment, err
+	}
+	if findings.HeadSHA != followUp.head {
+		return review.Findings{}, "", fmt.Errorf("whole review covered %s, not the follow-up head %s", findings.HeadSHA, followUp.head)
+	}
+	comment = findings.MergeNonblocking(comment, followUp.report)
+	r.coverage.report = comment
+	return findings, comment, nil
 }

@@ -222,3 +222,30 @@ func TestValidateRequiresTheLocalHeadFields(t *testing.T) {
 		t.Fatalf("a complete local-head target failed: %v", err)
 	}
 }
+
+func TestResumeRequiresMatchingReviewScope(t *testing.T) {
+	previous := Previous{HeadSHA: "earlier", TargetSHA: "fix", Report: "a finding"}
+	o := Options{Repo: "acme/api", Previous: &previous}
+	meta := newRunTarget(o, targetForTest(42, false), "main")
+	path := filepath.Join(t.TempDir(), "target.json")
+	if err := writeRunTarget(path, meta); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := readRunTarget(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyRunTarget(&o, saved); err != nil || o.since() != previous.HeadSHA {
+		t.Fatalf("matching resume: %v, since %q", err, o.since())
+	}
+	for _, scope := range []*Previous{nil, {HeadSHA: "other", TargetSHA: "fix", Report: previous.Report}, {HeadSHA: "earlier", TargetSHA: "fix", Report: "another report"}} {
+		o := Options{Repo: meta.Repo, Previous: scope}
+		if err := applyRunTarget(&o, saved); err == nil {
+			t.Fatalf("accepted incompatible scope %+v", scope)
+		}
+	}
+	saved.Previous = nil
+	if err := applyRunTarget(&o, saved); err == nil {
+		t.Fatal("accepted a whole review as a follow-up")
+	}
+}

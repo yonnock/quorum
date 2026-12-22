@@ -651,6 +651,9 @@ func (r *run) execute() (*Result, error) {
 		r.prog.Round = iteration
 		r.enter(PhaseReview)
 
+		fixTag := fmt.Sprintf("fix-round-%d", iteration)
+		var rebuttal string
+		var disputed review.Findings
 		findings, comment, err := r.finishReview(iteration)
 		if err == nil && findings.Blocking() == 0 && r.coverage.wholeReviewDue() {
 			findings, comment, err = r.reviewWhole(iteration)
@@ -658,6 +661,7 @@ func (r *run) execute() (*Result, error) {
 		if err != nil {
 			return res, err
 		}
+	reviewed:
 		res.LastFindings = findings
 
 		currentSHA, err := r.p.Git.RevParse(r.ctx, r.worktree, "HEAD")
@@ -685,6 +689,12 @@ func (r *run) execute() (*Result, error) {
 					return res, err
 				}
 				if settled {
+					if rebuttal != "" && r.headSHA == disputed.HeadSHA {
+						if err := r.recordDispute(res, iteration, disputed, rebuttal); err != nil {
+							return res, err
+						}
+						res.DisputeAccepted = true
+					}
 					res.Converged = true
 					break
 				}
@@ -705,6 +715,7 @@ func (r *run) execute() (*Result, error) {
 				continue
 			}
 			res.Converged = true
+			res.DisputeAccepted = rebuttal != ""
 			if suggestionRoundDue(r.o, findings) {
 				if err := r.terminalSuggestions(res, iteration, findings, comment, currentSHA); err != nil {
 					return res, err
@@ -715,7 +726,7 @@ func (r *run) execute() (*Result, error) {
 
 		r.enter(PhaseFix)
 		preFixSHA := currentSHA
-		step, err := r.fixStep(fmt.Sprintf("fix-round-%d", iteration), fixRoundPrompt(r.prompt, comment))
+		step, err := r.fixStep(fixTag, fixRoundPrompt(r.prompt, comment))
 		if err != nil {
 			return res, err
 		}
@@ -732,10 +743,24 @@ func (r *run) execute() (*Result, error) {
 			}
 			if dispute.accepted {
 				if r.coverage.wholeReviewDue() {
-					// The rebuttal answers a review of the latest fixes only.
-					r.wholeNext = true
-					r.reviewNext(iteration, "rebuttal accepted; reviewing the whole change once more")
-					continue
+					// The rebuttal settles only the follow-up. Process any new
+					// findings on this same head without spending another round.
+					if r.o.DivergenceScan {
+						r.traceFix(iteration, preFixSHA, step.head, step.first)
+					}
+					disputed, rebuttal = findings, dispute.text
+					if !r.o.Offline {
+						if err := r.recordDispute(res, iteration, disputed, rebuttal); err != nil {
+							return res, err
+						}
+					}
+					fixTag += "-whole"
+					r.enter(PhaseReview)
+					findings, comment, err = r.reviewWhole(iteration)
+					if err != nil {
+						return res, err
+					}
+					goto reviewed
 				}
 				converged, err := r.acceptDispute(res, iteration, findings, step, preFixSHA, dispute.text)
 				if err != nil {
@@ -869,17 +894,24 @@ func (r *run) acceptDispute(res *Result, round int, findings review.Findings, st
 	if baseUpdated {
 		return false, r.prepareReviewAfterBaseUpdate(round, "disputed")
 	}
-	commentURL, commentPosted, err := r.postDisputeComment(
-		round, findingsCommentURL(findings), dispute, findings.HeadSHA)
-	if err != nil {
+	if err := r.recordDispute(res, round, findings, dispute); err != nil {
 		return false, err
 	}
 	res.Converged = true
 	res.DisputeAccepted = true
+	return true, nil
+}
+
+func (r *run) recordDispute(res *Result, round int, findings review.Findings, dispute string) error {
+	commentURL, commentPosted, err := r.postDisputeComment(
+		round, findingsCommentURL(findings), dispute, findings.HeadSHA)
+	if err != nil {
+		return err
+	}
 	res.DisputeText = dispute
 	res.DisputeCommentURL = commentURL
 	res.DisputeCommentPosted = commentPosted
-	return true, nil
+	return nil
 }
 
 // reviewNext starts the review of the next round, if the run has one left.
