@@ -284,14 +284,14 @@ func (r *run) waitCIGreen(refreshBase bool) error {
 		}
 		fixNumber := r.ciFixTotal + 1
 		r.enter(PhaseCIFix)
-		step, err := r.fixStep(fmt.Sprintf("ci-fix-%d", fixNumber), ciFixPrompt(r.pr.Number, string(failsJSON)))
+		step, err := r.fixStep(fmt.Sprintf("ci-fix-%d", fixNumber), ciFixPrompt(r.pr.Number, string(failsJSON), r.prompt.testCmd != ""))
 		if err != nil {
 			return err
 		}
 		r.ciFixTotal = fixNumber
 		label := fmt.Sprintf("CI fix %d", fixNumber)
 		r.recordRound(label, preSHA)
-		if err := r.pushBranchWithFixes(); err != nil {
+		if err := r.pushGated(); err != nil {
 			return err
 		}
 		if r.o.DivergenceScan {
@@ -331,10 +331,24 @@ func (r *run) refreshBaseAfterCIFix() error {
 	// An offline base update stays local until the run converges. This wait
 	// is for the pushed head, though, so the merge has to reach the remote
 	// now, and with it whatever the update queued for the pull request.
+	return r.pushGated()
+}
+
+// pushGated pushes commits made after the run's final push. The local gate has
+// not seen them, and a pre-push hook that asks for its pass would refuse them.
+func (r *run) pushGated() error {
+	if r.o.Offline {
+		if err := r.ensureTestsGreen(); err != nil {
+			return err
+		}
+	}
 	if err := r.pushBranchWithFixes(); err != nil {
 		return err
 	}
-	return r.flushFixComments()
+	if r.o.Offline {
+		return r.flushFixComments()
+	}
+	return nil
 }
 
 // awaitChecks runs watchCI in the background so the reporter can tick the CI

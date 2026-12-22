@@ -26,12 +26,8 @@ func (a *app) detachBabysit(argv []string, repo string, number int) int {
 	if err != nil {
 		return a.die("%v", err)
 	}
-	target := "branch"
-	if number > 0 {
-		target = fmt.Sprintf("pr-%d", number)
-	}
-	logPath := filepath.Join(a.p.RunLogDir, fmt.Sprintf("babysit-%s-%s-%s.log",
-		prkey.RepoSlug(repo), target, time.Now().Format("20060102-150405")))
+	logPath := filepath.Join(a.p.RunLogDir, fmt.Sprintf("babysit-%s-pr-%d-%s.log",
+		prkey.RepoSlug(repo), number, time.Now().Format("20060102-150405")))
 	if err := os.MkdirAll(a.p.RunLogDir, 0o755); err != nil {
 		return a.die("%v", err)
 	}

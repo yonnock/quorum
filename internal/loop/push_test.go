@@ -162,7 +162,7 @@ func TestTouchesHookConfigCoversTheUsualHookFiles(t *testing.T) {
 }
 
 func TestPushFixPromptForbidsBypassingTheVerification(t *testing.T) {
-	got := pushFixPrompt("feature/crumb-tray", "error TS2339: Property 'crumb' does not exist")
+	got := pushFixPrompt("feature/crumb-tray", "error TS2339: Property 'crumb' does not exist", false)
 	for _, want := range []string{
 		"feature/crumb-tray",
 		"error TS2339",

@@ -181,6 +181,15 @@ func (a *app) babysit(argv []string, detached bool) int {
 		if o.Interactive {
 			return a.die("--detach and --interactive exclude each other: a detached run has no terminal to ask on")
 		}
+		// Without a number the run reads the current branch, and it would do so
+		// after this command returned. A checkout that switched meanwhile would
+		// have the wrong branch fixed and pushed.
+		if number == 0 {
+			return a.die("--detach needs a PR number")
+		}
+		if err := o.Validate(); err != nil {
+			return a.die("%v", err)
+		}
 		return a.detachBabysit(argv, repo, number)
 	}
 
@@ -421,7 +430,7 @@ Options:
                          Default: ~/.config/quorum/testcmd/<owner>/<repo>, else the
                          repo's .quorum/testcmd on the base branch, else none
   --detach               Continue in the background; print the PID, the log and how
-                         to wait for the run
+                         to wait for the run. Needs a PR number
   --divergence-scan      Analyze the round history after --max-iter, then stop
   --draft                Work on a draft PR (standing default: BABYSIT_DRAFTS=1)
   --local                Ignore any open PR: review and fix the pushed branch,

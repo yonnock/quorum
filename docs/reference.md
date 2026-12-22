@@ -181,7 +181,7 @@ generation.
 | `--offline` | Iterate locally, push once at the end | on, `LOOP_MODE=offline` |
 | `--online` | Push and wait for CI after every fix round | off, `LOOP_MODE=online` |
 | `--test-cmd CMD` | Shell command the offline loop runs as its test gate | `~/.config/quorum/testcmd/<owner>/<repo>`, else `.quorum/testcmd` on the base branch, else none |
-| `--detach` | Continue in the background and print the PID, the log path and how to wait | off |
+| `--detach` | Continue in the background and print the PID, the log path and how to wait; needs a PR number | off |
 | `--divergence-scan` | Analyze all rounds after the limit, write a report, then stop | off |
 | `--draft` | Work on a draft PR | off, or `BABYSIT_DRAFTS=1` |
 | `--local` | Ignore any open PR and work on the pushed branch only | off |

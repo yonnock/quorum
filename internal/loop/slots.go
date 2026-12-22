@@ -11,27 +11,18 @@ import (
 // slotPoll is how often a run that found every slot taken looks again.
 const slotPoll = 2 * time.Second
 
-// withTestSlot runs the test command while holding one of the machine's slots.
+// takeTestSlot waits for one of the machine's test slots and returns its
+// release. An error means that no command ran, so it is no test result.
 //
-// The command compiles and runs suites, often against one shared test database,
-// so several at once make each other slower than they would be in turn. Only the
-// command takes a slot. A fix session mostly waits for its model, and a run that
-// held a slot meanwhile would block others without using the machine.
-func (r *run) withTestSlot(work func() error) error {
+// The test command compiles and runs suites, often against one shared test
+// database, so several at once make each other slower than they would be in
+// turn. Only the command takes a slot. A fix session mostly waits for its model,
+// and a run that held a slot meanwhile would block others without using the
+// machine. A slot is a kernel file lock, so a killed run gives its slot back.
+func (r *run) takeTestSlot() (func(), error) {
 	if r.o.TestSlots <= 0 {
-		return work()
+		return func() {}, nil
 	}
-	release, err := r.takeSlot()
-	if err != nil {
-		return err
-	}
-	defer release()
-	return work()
-}
-
-// takeSlot waits for a free slot. A slot is a kernel file lock, so a killed run
-// gives its slot back by itself.
-func (r *run) takeSlot() (func(), error) {
 	try := func() (func(), error) {
 		for i := 1; i <= r.o.TestSlots; i++ {
 			release, held, err := proc.TryLockFile(filepath.Join(r.o.SlotsDir, fmt.Sprintf("slot-%d.lock", i)))

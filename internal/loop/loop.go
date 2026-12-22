@@ -1622,6 +1622,10 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
+// Validate reports what Run would refuse, for a caller that hands the run to
+// another process and has to fail before that.
+func (o Options) Validate() error { return o.withDefaults().validate() }
+
 func (o Options) validate() error {
 	if o.MaxIter < 1 {
 		return fmt.Errorf("max-iter must be >= 1")

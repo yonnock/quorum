@@ -123,19 +123,26 @@ func firstPrompt(rules, prContext, step string) string {
 // first red check, so failsJSON can miss a check that fails a minute later; a
 // session that repairs only the list leaves that one to another CI round and
 // another of the run's few fix attempts.
-func ciFixPrompt(number int, failsJSON string) string {
+//
+// gated means the pipeline runs a local gate before it pushes the repair. The
+// session must leave the push to it then.
+func ciFixPrompt(number int, failsJSON string, gated bool) string {
+	finish := "commit, and push. Do not wait for CI;"
+	if gated {
+		finish = "and commit. Do not push: the pipeline runs its local gate and pushes. Do not wait for CI;"
+	}
 	return fmt.Sprintf(`CI on PR #%d is red. Failing checks as JSON:
 
 %s
 
 This list was taken at the first failure, while other checks of the same commit were still running. Before you commit, run gh pr checks %d once more and fix what else has failed by then as well; do not wait for checks that are still running.
 
-Inspect the failures with gh (for example: gh run view <run-id> --log-failed; the run id is the number after /runs/ in the link). Reproduce locally where practical, fix the problems, run the affected checks locally, commit, and push. Do not wait for CI; the pipeline watches the checks for you and starts another fix session if they are still red.
+Inspect the failures with gh (for example: gh run view <run-id> --log-failed; the run id is the number after /runs/ in the link). Reproduce locally where practical, fix the problems, run the affected checks locally, %s the pipeline watches the checks for you and starts another fix session if they are still red.
 
 End your final message with a line that is exactly:
 %s
 followed by a short log comment for the PR: what failed, what you changed and how, and which checks you ran. Write it in the language of the PR description, plain and factual, and never mention AI, agents, automation, or the name of any coding tool in it. Use this marker for nothing else.`,
-		number, failsJSON, number, markerComment)
+		number, failsJSON, number, finish, markerComment)
 }
 
 // testFixPrompt asks the session to repair the repository's local test
@@ -163,14 +170,20 @@ followed by a short log comment for the PR: what failed, what you changed and ho
 // pre-push verification refused. It is the third repair prompt beside
 // ciFixPrompt and testFixPrompt, and the strictest: the shortest way out of a
 // rejected push is to disable the check, so the prompt rules that out.
-func pushFixPrompt(branch, logTail string) string {
+//
+// gated means the pipeline owns the full local gate, see gateRule.
+func pushFixPrompt(branch, logTail string, gated bool) string {
+	confirm := "Then run the same check yourself to confirm it passes, and commit."
+	if gated {
+		confirm = "Confirm each fix with the failing part of the check alone, and commit; the pipeline repeats the whole check. Only if the output reports no finding and merely asks for a check to be run for this commit, run that check once."
+	}
 	return fmt.Sprintf(`The pipeline tried to push %s and the push was refused before it reached the remote. The repository verifies commits locally on push, and that verification failed.
 
 Its output:
 
 %s
 
-Fix what it reports, in the code. Then run the same check yourself to confirm it passes, and commit.
+Fix what it reports, in the code. %s
 
 Hard rules for this step:
 - Do not push. The pipeline pushes for you and repeats the verification.
@@ -180,7 +193,7 @@ Hard rules for this step:
 End your final message with a line that is exactly:
 %s
 followed by a short log comment for the PR: what the check reported, what you changed and how. Write it plain and factual, and never mention AI, agents, automation, or the name of any coding tool in it. Use this marker for nothing else.`,
-		branch, logTail, markerComment)
+		branch, logTail, confirm, markerComment)
 }
 
 // fixRoundPrompt hands a review round's findings to the session.
