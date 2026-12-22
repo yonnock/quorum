@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yungweng/quorum/internal/engine/spec"
 	"github.com/yungweng/quorum/internal/envexec"
 )
 
@@ -32,7 +33,7 @@ func argv(t *testing.T, call func(o Options, env envexec.Env, out string) error,
 
 func review(baseRef, rules string) func(Options, envexec.Env, string) error {
 	return func(o Options, env envexec.Env, out string) error {
-		return o.Review(context.Background(), env, 0, baseRef, rules, out, io.Discard)
+		return o.Review(context.Background(), env, 0, spec.ReviewTask{BaseRef: baseRef, Rules: rules}, out, io.Discard)
 	}
 }
 
@@ -248,6 +249,25 @@ func TestReviewSwapsBaseForCustomInstructionsWhenRulesExist(t *testing.T) {
 	for _, want := range []string{"origin/main", "git merge-base HEAD origin/main", "full general review", rules} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("custom review prompt is missing %q", want)
+		}
+	}
+}
+
+// A follow-up review compares with the head of the previous one and carries its
+// report, with and without repository rules. codex refuses --base beside it.
+func TestFollowUpReviewCarriesItsScopeInThePrompt(t *testing.T) {
+	for _, rules := range []string{"", "Never log tokens."} {
+		task := spec.ReviewTask{BaseRef: "0123abc", Rules: rules, Previous: "## Critical\n\n- the crumb tray leaks"}
+		got := strings.Join(argv(t, func(o Options, env envexec.Env, out string) error {
+			return o.Review(context.Background(), env, 0, task, out, io.Discard)
+		}, Options{}), "\n")
+		for _, want := range []string{"git merge-base HEAD 0123abc", "up to commit 0123abc", "the crumb tray leaks", rules} {
+			if !strings.Contains(got, want) {
+				t.Errorf("rules %q: the prompt is missing %q", rules, want)
+			}
+		}
+		if strings.Contains(got, "--base") {
+			t.Errorf("rules %q: --base beside a prompt: %s", rules, got)
 		}
 	}
 }

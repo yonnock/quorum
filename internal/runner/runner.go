@@ -381,11 +381,16 @@ func (r *Runner) babysit(ctx context.Context, clone, repo string, number int, re
 	defer logFile.Close()
 	testCmd := ""
 	testCmdSet := false
+	quickCheck, quickCheckSet := "", false
 	if r.Cfg.LoopMode != config.LoopOnline {
 		var err error
 		testCmd, testCmdSet, err = config.RepoTestCmd(r.P.TestCmdDir, repo)
 		if err != nil {
 			return loop.Result{}, fmt.Errorf("reading the test command for %s: %w", repo, err)
+		}
+		quickCheck, quickCheckSet, err = config.RepoQuickCheck(r.P.QuickDir, repo)
+		if err != nil {
+			return loop.Result{}, fmt.Errorf("reading the quick check for %s: %w", repo, err)
 		}
 	}
 
@@ -406,6 +411,7 @@ func (r *Runner) babysit(ctx context.Context, clone, repo string, number int, re
 	o.AllowDraft = !r.Cfg.SkipDrafts
 	o.TestCmd = testCmd
 	o.TestCmdSet = testCmdSet
+	o.QuickCheck, o.QuickCheckSet = quickCheck, quickCheckSet
 	o.ResumeRun = resumeDir
 	o.Interactive = false
 	res, err := pipe.Run(ctx, o)

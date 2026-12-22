@@ -26,11 +26,13 @@ type Reviewer interface {
 
 // bgReview is a review running while the pipeline waits for CI.
 type bgReview struct {
-	round   int
-	resume  string // run directory this round reuses; empty for a fresh fan-out
-	started time.Time
-	cancel  context.CancelFunc
-	done    chan bgResult
+	round  int
+	resume string // run directory this round reuses; empty for a fresh fan-out
+	// followUp is true when the review only covers the commits since the last.
+	followUp bool
+	started  time.Time
+	cancel   context.CancelFunc
+	done     chan bgResult
 	// outcome is how the review ended, one of the SideReview values; unset
 	// while it runs. The CI wait reads it without taking the result off done.
 	outcome atomic.Value
@@ -65,6 +67,8 @@ func (r *run) startReviewWith(round int, resumeDir string) {
 
 	opts := r.reviewOptions()
 	opts.ResumeRun = resumeDir
+	opts.Previous = r.previousReview()
+	br.followUp = opts.Previous != nil
 	go func() {
 		res, err := r.p.Review.Run(ctx, opts)
 		switch {
@@ -136,6 +140,12 @@ func (r *run) finishReview(round int) (review.Findings, string, error) {
 	}
 	br := r.review
 	label := fmt.Sprintf("Review round %d", round)
+	switch {
+	case br.followUp:
+		label += " (latest fixes)"
+	case r.coverage.head != "":
+		label += " (whole change)"
+	}
 	r.rep.StepStart(label, r.reviewModel)
 
 	out := r.waitReview(br, label)
@@ -160,6 +170,8 @@ func (r *run) finishReview(round int) (review.Findings, string, error) {
 		}
 	}
 
+	r.coverage.record(out.res.Findings, out.res.CommentBody, br.followUp)
+	r.wholeNext = false
 	return out.res.Findings, out.res.CommentBody, nil
 }
 

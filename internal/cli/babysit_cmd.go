@@ -176,6 +176,11 @@ func (a *app) babysit(argv []string, detached bool) int {
 			return a.die("reading the test command for %s: %v", o.Repo, err)
 		}
 	}
+	if o.Offline {
+		if o.QuickCheck, o.QuickCheckSet, err = config.RepoQuickCheck(a.p.QuickDir, o.Repo); err != nil {
+			return a.die("reading the quick check for %s: %v", o.Repo, err)
+		}
+	}
 
 	if args.boolean("detach") && !detached {
 		if o.Interactive {
@@ -379,6 +384,13 @@ after every fix round. The test command is resolved in this order: --test-cmd,
 the user-local ~/.config/quorum/testcmd/<owner>/<repo>, then the repository's
 own .quorum/testcmd. The repo file is read from the base branch, never from
 the change under review, so a change cannot weaken or hijack its own gate.
+Exit code 75 means that every check passed but the base moved meanwhile: no fix
+session starts, and only the gate before the push is run again. A quick check
+in ~/.config/quorum/quickcheck/<owner>/<repo> or .quorum/quickcheck is run by
+the fix session itself before it ends a step.
+
+The first round reviews the whole change, later rounds the commits since the
+last review. Once those are clean, the whole change is reviewed once more.
 
 Draft PRs are refused unless you pass --draft or set BABYSIT_DRAFTS=1. Before
 the first review and before reporting ready, quorum fetches the base and merges
@@ -574,6 +586,9 @@ func (l *loopTermReporter) Header(h loop.Header) {
 			}
 		}
 		o.Row("test gate", gate)
+		if h.QuickCheck != "" {
+			o.Row("quick check", h.QuickCheck+o.Dim("  the fix session runs it"))
+		}
 	} else {
 		o.Row("loop", "online"+o.Dim("  push and wait for CI every round"))
 	}

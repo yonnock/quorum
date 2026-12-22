@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/yungweng/quorum/internal/engine/spec"
 	"github.com/yungweng/quorum/internal/envexec"
 	"github.com/yungweng/quorum/internal/headless"
 )
@@ -123,8 +124,8 @@ func writePromptFile(prompt io.Reader) (path string, cleanup func(), err error) 
 	return path, cleanup, nil
 }
 
-func (o Options) Review(ctx context.Context, env envexec.Env, timeout time.Duration, baseRef, rules, outFile string, log io.Writer) error {
-	return o.cli().Review(ctx, env, timeout, baseRef, rules, outFile, log)
+func (o Options) Review(ctx context.Context, env envexec.Env, timeout time.Duration, task spec.ReviewTask, outFile string, log io.Writer) error {
+	return o.cli().Review(ctx, env, timeout, task, outFile, log)
 }
 
 // Prompt runs a read-only pass: aggregation, verification, the PR

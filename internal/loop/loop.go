@@ -184,6 +184,11 @@ type Options struct {
 	// affected checks are run.
 	TestCmd    string
 	TestCmdSet bool // true when an explicit or user-local empty command disables fallback
+	// QuickCheck is a shell command that takes seconds and covers rules the
+	// test gate would otherwise report minutes later. The fix session runs it
+	// itself before it ends a step. QuickCheckSet works like TestCmdSet.
+	QuickCheck    string
+	QuickCheckSet bool
 	// ResolveConflicts keeps the branch current with origin/<base>. Clean
 	// updates use git directly; conflicts go through the fix session. Any
 	// update invalidates an older review of the branch head.
@@ -352,6 +357,10 @@ type run struct {
 	// A review runs in the background while the pipeline waits for CI: a review
 	// only needs the pushed head, not green checks.
 	review *bgReview
+	// coverage is what the finished reviews looked at, and wholeNext makes the
+	// next one cover the whole change instead of the latest commits.
+	coverage  coverage
+	wholeNext bool
 
 	roundLog        []RoundEntry
 	ciFixTotal      int
@@ -542,7 +551,7 @@ func (r *run) prepare() error {
 	// user-local per-repo file stay personal overrides.
 	testCmdNote := ""
 	if r.o.Offline && !r.o.TestCmdSet && r.o.TestCmd == "" {
-		cmd, err := resolveRepoTestCmd(r.ctx, r.p.Git, r.o.RepoRoot, pr.BaseRefName)
+		cmd, err := resolveRepoCmd(r.ctx, r.p.Git, r.o.RepoRoot, pr.BaseRefName, RepoTestCmdPath)
 		if err != nil {
 			return err
 		}
@@ -552,9 +561,18 @@ func (r *run) prepare() error {
 		}
 	}
 
+	if r.o.Offline && !r.o.QuickCheckSet && r.o.QuickCheck == "" {
+		cmd, err := resolveRepoCmd(r.ctx, r.p.Git, r.o.RepoRoot, pr.BaseRefName, RepoQuickCheckPath)
+		if err != nil {
+			return err
+		}
+		r.o.QuickCheck = cmd
+	}
+
 	r.prompt = promptTarget{number: pr.Number, branch: r.branch, branchOnly: tgt.BranchOnly, offline: r.o.Offline}
 	if r.o.Offline {
 		r.prompt.testCmd = r.o.TestCmd
+		r.prompt.quickCheck = r.o.QuickCheck
 	}
 	r.rules = standingRules(r.prompt, !r.o.Interactive, r.o.Rules)
 	if tgt.BranchOnly {
@@ -569,7 +587,7 @@ func (r *run) prepare() error {
 		Draft: pr.IsDraft, Local: r.o.Local,
 		Fix: r.fixModel, Bypass: r.o.Bypass,
 		Review:      spec.Model{Engine: r.o.Review.Engine, Name: reviewModel, Effort: reviewEffort},
-		Interactive: r.o.Interactive, Offline: r.o.Offline, TestCmd: r.o.TestCmd, TestCmdNote: testCmdNote,
+		Interactive: r.o.Interactive, Offline: r.o.Offline, TestCmd: r.o.TestCmd, TestCmdNote: testCmdNote, QuickCheck: r.o.QuickCheck,
 		MaxIter: r.o.MaxIter, MaxCIFixes: r.o.MaxCIFixes,
 		DivergenceScan: r.o.DivergenceScan,
 		FixTimeout:     r.o.FixTimeout, RunDir: r.root, HeadSHA: headSHA,
@@ -634,6 +652,9 @@ func (r *run) execute() (*Result, error) {
 		r.enter(PhaseReview)
 
 		findings, comment, err := r.finishReview(iteration)
+		if err == nil && findings.Blocking() == 0 && r.coverage.wholeReviewDue() {
+			findings, comment, err = r.reviewWhole(iteration)
+		}
 		if err != nil {
 			return res, err
 		}
@@ -710,6 +731,12 @@ func (r *run) execute() (*Result, error) {
 				return res, err
 			}
 			if dispute.accepted {
+				if r.coverage.wholeReviewDue() {
+					// The rebuttal answers a review of the latest fixes only.
+					r.wholeNext = true
+					r.reviewNext(iteration, "rebuttal accepted; reviewing the whole change once more")
+					continue
+				}
 				converged, err := r.acceptDispute(res, iteration, findings, step, preFixSHA, dispute.text)
 				if err != nil {
 					return res, err
@@ -748,7 +775,7 @@ func (r *run) execute() (*Result, error) {
 			return res, err
 		}
 		if r.o.Offline {
-			if err := r.ensureTestsGreen(); err != nil {
+			if err := r.ensureRoundTestsGreen(); err != nil {
 				return res, err
 			}
 			// Test repairs can move the local head after the first check above.

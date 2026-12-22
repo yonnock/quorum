@@ -26,6 +26,8 @@ type promptTarget struct {
 	offline    bool
 	// testCmd is the local gate the pipeline runs after each offline round.
 	testCmd string
+	// quickCheck is the command the session runs itself, see Options.QuickCheck.
+	quickCheck string
 }
 
 func (t promptTarget) name() string {
@@ -90,6 +92,9 @@ followed by short numbered rebuttals, one per disputed finding, each naming the 
 	if t.testCmd != "" {
 		rules += fmt.Sprintf(gateRule, t.testCmd)
 	}
+	if t.quickCheck != "" {
+		rules += fmt.Sprintf(quickCheckRule, t.quickCheck)
+	}
 	if repoRules != "" {
 		rules += fmt.Sprintf(`
 
@@ -111,6 +116,15 @@ Checks:
 - Do not run that command, a repository-wide check, a full test suite or a pre-push gate yourself, even where the repository's instructions ask for it before a push. The push is the pipeline's, and so is that check.
 - Run only the tests and linters that cover the lines you changed. Regression tests for your fixes stay required.
 - Do not install, start or seed an application stack and do not take or compare screenshots, unless a finding cannot be understood or fixed without it.`
+
+// quickCheckRule is the one repository-wide check a session does run. Limits on
+// function length or complexity fail for almost every larger fix, and learning
+// that from the gate costs a gate run, a repair step and a second gate run.
+const quickCheckRule = `
+
+Quick check:
+- Before you end a step in which you changed code, run this command from the worktree root and fix what it reports, whatever other rules say about repository-wide checks: %s
+- Fix the code, never the check: do not raise a limit, extend an allowlist or skip a rule to make it pass.`
 
 func firstPrompt(rules, prContext, step string) string {
 	return fmt.Sprintf("%s\n\n## Pull request\n\n%s\n\n## Current step\n\n%s", rules, prContext, step)

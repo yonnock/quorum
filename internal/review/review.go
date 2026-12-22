@@ -149,6 +149,9 @@ type Options struct {
 	// reaches every reviewer pass, the aggregator and the verifier; empty
 	// means the repository has none.
 	Rules string
+	// Previous narrows the review to the commits made since an earlier one.
+	// Nil reviews the whole change.
+	Previous *Previous
 
 	Post             bool
 	KeepWorktree     bool
@@ -162,6 +165,12 @@ type Options struct {
 	DepsDir   string   // shared dependency cache root
 	Bins      spec.Bins
 	DirenvBin string
+}
+
+// Previous is the review a follow-up review builds on.
+type Previous struct {
+	HeadSHA string // the head it covered, an ancestor of the one under review
+	Report  string // its verified report
 }
 
 type Result struct {
@@ -352,7 +361,7 @@ func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
 	prompt := aggregatorPrompt(promptMeta{
 		URL: pr.URL, Title: pr.Title, Author: pr.Author.Login, BaseRef: baseRef,
 		BaseSHA: reviewedBase, HeadSHA: reviewedHead, BaseDriftNote: driftNote,
-		Branch: pr.HeadRefName, BranchOnly: tgt.BranchOnly, Rules: o.Rules,
+		Branch: pr.HeadRefName, BranchOnly: tgt.BranchOnly, Rules: o.Rules, Since: o.since(),
 	})
 	if err := r.aggregate(ctx, o, run, env, eng, prompt, len(indices), rep); err != nil {
 		return nil, &RunDirError{RunDir: run.root, Err: err}
@@ -360,7 +369,7 @@ func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
 	if err := r.verify(ctx, o, run, env, eng, verifierPrompt(promptMeta{
 		URL: pr.URL, Title: pr.Title, Author: pr.Author.Login, BaseRef: baseRef,
 		BaseSHA: reviewedBase, HeadSHA: reviewedHead,
-		Branch: pr.HeadRefName, BranchOnly: tgt.BranchOnly, Rules: o.Rules,
+		Branch: pr.HeadRefName, BranchOnly: tgt.BranchOnly, Rules: o.Rules, Since: o.since(),
 	}), reviewedHead, setupChanges, rep); err != nil {
 		return nil, &RunDirError{RunDir: run.root, Err: err}
 	}
@@ -624,7 +633,7 @@ func (r *Runner) runReviewers(ctx context.Context, o Options, run runPaths, env 
 
 			rep.ReviewerStarted(idx)
 			begin := time.Now()
-			err = eng.Review(ctx, env, o.ReviewTimeout, baseRef, o.Rules, out, logFile)
+			err = eng.Review(ctx, env, o.ReviewTimeout, o.reviewTask(baseRef), out, logFile)
 			elapsed := time.Since(begin)
 
 			mu.Lock()
@@ -965,6 +974,24 @@ func (r *Runner) gc(ctx context.Context, o Options, current string) int {
 	return removed
 }
 
+// reviewTask is what each reviewer pass gets: the whole change against
+// baseRef, or only the commits since the previous review.
+func (o Options) reviewTask(baseRef string) spec.ReviewTask {
+	if o.Previous == nil {
+		return spec.ReviewTask{BaseRef: baseRef, Rules: o.Rules}
+	}
+	return spec.ReviewTask{BaseRef: o.Previous.HeadSHA, Rules: o.Rules, Previous: o.Previous.Report}
+}
+
+// since is the head the previous review covered, or empty for a review of the
+// whole change.
+func (o Options) since() string {
+	if o.Previous == nil {
+		return ""
+	}
+	return o.Previous.HeadSHA
+}
+
 func (o Options) withDefaults() Options {
 	if o.Runs == 0 {
 		o.Runs = defaultRuns
@@ -1003,6 +1030,9 @@ func (o Options) validate() error {
 	}
 	if o.LocalHead && (o.Branch == "" || o.HeadSHA == "" || o.BaseBranch == "") {
 		return fmt.Errorf("a local head review needs a branch, a head SHA and a base branch")
+	}
+	if o.Previous != nil && (o.Previous.HeadSHA == "" || o.Previous.Report == "") {
+		return fmt.Errorf("a follow-up review needs the head and the report of the previous one")
 	}
 	return nil
 }

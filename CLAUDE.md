@@ -111,6 +111,16 @@ reporting without breaking the build.
   going to merge pays for that review (`VerifySuggestionRound`); it gates and
   nothing else: a Blocker or Critical in it ends the run with
   `ErrNotConverged` instead of starting a fix round.
+- **A run never ends on a follow-up review alone.** Rounds after the first
+  review only the commits since the last review (`internal/loop/scope.go`). A
+  clean one is followed by a review of the whole change, unless the whole change
+  was already found clean or read twice. A base merge, a rewritten head or a git
+  error always leads to a review of the whole change. `wholeReviewLimit` is what
+  lets a large change converge: each full panel finds something new in code the
+  last one had read.
+- **Exit code 75 of the test command is accepted only between rounds.** It says
+  that the checks passed against a base that has moved since. The gate before a
+  push must pass on the current base.
 - **Fix sessions run with the sandbox bypassed** (`--sandboxed` opts out). They
   push and run tests unattended, which a sandboxed `codex exec` would silently
   skip. Reviews never get the bypass and run read-only.

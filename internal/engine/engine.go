@@ -22,11 +22,10 @@ import (
 	"github.com/yungweng/quorum/internal/grokcli"
 )
 
-// Reviewer runs the read-only, non-resumable passes of a review. rules is the
-// repository's user-local review rules, or empty when the repository has none;
-// each adapter injects them into its reviewer prompt.
+// Reviewer runs the read-only, non-resumable passes of a review. Each adapter
+// puts the task's rules and focus into its reviewer prompt.
 type Reviewer interface {
-	Review(ctx context.Context, env envexec.Env, timeout time.Duration, baseRef, rules, outFile string, log io.Writer) error
+	Review(ctx context.Context, env envexec.Env, timeout time.Duration, task spec.ReviewTask, outFile string, log io.Writer) error
 	// Prompt runs one read-only, ephemeral pass: prompt is the instruction,
 	// stdin (when not nil) the material behind it, and the final answer goes
 	// to outFile. Aggregation, verification, the PR description and the

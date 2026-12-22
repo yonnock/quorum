@@ -29,7 +29,9 @@ type Header struct {
 	TestCmd     string
 	// TestCmdNote names where a repo-provided test command came from, e.g.
 	// ".quorum/testcmd @ main". Empty for a flag or user-local command.
-	TestCmdNote    string
+	TestCmdNote string
+	// QuickCheck is what the fix session runs itself before it ends a step.
+	QuickCheck     string
 	MaxIter        int
 	MaxCIFixes     int
 	DivergenceScan bool

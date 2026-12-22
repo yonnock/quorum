@@ -81,6 +81,26 @@ session, up to `--max-ci-fixes` attempts. Without any configured command the
 fix sessions are still told to run the affected checks themselves, but nothing
 verifies it.
 
+A test command may exit with 75 to say that every check passed but the base
+branch moved while it ran, so the result describes an outdated comparison. That
+is no defect, and no fix session starts. Between two rounds quorum accepts the
+result; the gate before the push has to be current and runs again, at most three
+times in total.
+
+A quick check is a command that takes seconds and covers limits a larger fix
+tends to break, such as function length or complexity. It is read from
+`~/.config/quorum/quickcheck/<owner>/<repo>`, else from `.quorum/quickcheck` on
+the base branch. The fix session runs it itself before it ends a step, so the
+test command does not have to fail minutes later. It replaces nothing: the test
+command still guards each round.
+
+The first round reviews the whole change. Later rounds review the commits made
+since the last review, whether they resolve its findings and what they break.
+Once such a review is clean, the whole change is reviewed once more in the same
+round. If that review finds something, its fixes again get a review of their
+own, but no third review of the whole change follows. After a base merge the
+next review always covers the whole change.
+
 When a push is refused before it reaches the remote, which is what happens in
 a repository whose pre-push hooks verify the commits, the hook output goes to
 the fix session and the push is retried, at most twice. This covers the checks
