@@ -250,3 +250,38 @@ func TestCIWaitNamesTheConflictWhenBaseUpdatesAreOff(t *testing.T) {
 		t.Fatalf("ensureCIGreen = %v, want ErrCIUnconfirmed naming the conflict with main", err)
 	}
 }
+
+// After the final push a CI repair and the base merge behind it are commits the
+// local gate has not seen. A pre-push hook that asks for the gate's pass would
+// refuse both pushes.
+func TestOfflineCIFixPassesTheLocalGateBeforeEachPush(t *testing.T) {
+	f := newBaseUpdateRepo(t)
+	r := ciConflictRun(t, f)
+	passes := filepath.Join(t.TempDir(), "passes")
+	r.o.Offline = true
+	r.o.TestCmd = "git rev-parse HEAD >> '" + passes + "'"
+	r.prompt.testCmd = r.o.TestCmd
+	hooks := t.TempDir()
+	hook := "#!/bin/sh\nread -r _ sha _\ngrep -qx \"$sha\" '" + passes + "' || { echo \"no pass for $sha\"; exit 1; }\n"
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.hooksPath = hooks
+
+	if err := r.ensureCIGreen(); err != nil {
+		t.Fatalf("ensureCIGreen = %v, want both pushes accepted by the hook", err)
+	}
+	if r.pushFixTotal != 0 {
+		t.Fatalf("push fixes = %d, want none", r.pushFixTotal)
+	}
+	if pushed := f.git(f.origin, "rev-parse", "refs/heads/feature"); pushed != r.headSHA {
+		t.Fatalf("origin/feature = %s, want %s", pushed, r.headSHA)
+	}
+	data, err := os.ReadFile(passes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := strings.Fields(string(data)); len(runs) != 2 || runs[0] == runs[1] {
+		t.Fatalf("gate runs = %v, want one each for the repair and the base merge", runs)
+	}
+}

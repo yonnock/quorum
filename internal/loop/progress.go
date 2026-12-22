@@ -22,6 +22,7 @@ const ProgressFile = "progress.json"
 // while the pipeline waits out the initial CI.
 const (
 	PhaseStarting    = "starting"
+	PhaseQueued      = "queued"
 	PhaseCI          = "ci"
 	PhaseReview      = "review"
 	PhaseFix         = "fix"

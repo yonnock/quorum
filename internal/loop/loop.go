@@ -102,6 +102,8 @@ type timings struct {
 	// pushed sha as the PR head.
 	headPoll   time.Duration
 	headSettle time.Duration
+	// slotPoll spaces the attempts to take a test slot.
+	slotPoll time.Duration
 }
 
 func orDefault(d, def time.Duration) time.Duration {
@@ -122,6 +124,7 @@ func (t timings) prePushRetryDelay() time.Duration {
 }
 func (t timings) headPollInterval() time.Duration { return orDefault(t.headPoll, 5*time.Second) }
 func (t timings) headSettleWindow() time.Duration { return orDefault(t.headSettle, headSettleTimeout) }
+func (t timings) slotPollInterval() time.Duration { return orDefault(t.slotPoll, slotPoll) }
 
 type Options struct {
 	Repo     string
@@ -150,6 +153,10 @@ type Options struct {
 	MaxIter    int
 	MaxCIFixes int
 	FixTimeout time.Duration // per fix step; 0 disables
+	// TestSlots is how many test commands of all babysit runs on this machine
+	// may run at once; 0 sets no limit. SlotsDir holds their lock files.
+	TestSlots int
+	SlotsDir  string
 
 	DivergenceScan       bool
 	DivergenceEscalateTo []string
@@ -518,18 +525,12 @@ func (r *run) prepare() error {
 		return err
 	}
 	r.hooksPath = r.env.GitHooksPath
+	r.env.BaseRef = "origin/" + pr.BaseRefName
 	fixer, err := engine.NewFixer(r.fixModel, r.o.Bins, r.o.Bypass)
 	if err != nil {
 		return err
 	}
 	r.fixer = fixer
-	r.prompt = promptTarget{number: pr.Number, branch: r.branch, branchOnly: tgt.BranchOnly, offline: r.o.Offline}
-	r.rules = standingRules(r.prompt, !r.o.Interactive, r.o.Rules)
-	if tgt.BranchOnly {
-		r.prCtx = branchContext(r.branch, pr.BaseRefName, r.o.Context)
-	} else {
-		r.prCtx = prContext(pr.Number, pr.Title, r.branch, pr.BaseRefName, pr.URL, pr.Body, r.o.Context)
-	}
 
 	if r.o.UseDirenv {
 		if err := r.setupDirenv(); err != nil {
@@ -549,6 +550,17 @@ func (r *run) prepare() error {
 			r.o.TestCmd = cmd
 			testCmdNote = fmt.Sprintf("%s @ %s", RepoTestCmdPath, pr.BaseRefName)
 		}
+	}
+
+	r.prompt = promptTarget{number: pr.Number, branch: r.branch, branchOnly: tgt.BranchOnly, offline: r.o.Offline}
+	if r.o.Offline {
+		r.prompt.testCmd = r.o.TestCmd
+	}
+	r.rules = standingRules(r.prompt, !r.o.Interactive, r.o.Rules)
+	if tgt.BranchOnly {
+		r.prCtx = branchContext(r.branch, pr.BaseRefName, r.o.Context)
+	} else {
+		r.prCtx = prContext(pr.Number, pr.Title, r.branch, pr.BaseRefName, pr.URL, pr.Body, r.o.Context)
 	}
 
 	r.rep.Header(Header{
@@ -1324,7 +1336,10 @@ func (r *run) prePushWithRetry(g git.G, sha, remoteSHA string) (string, error) {
 		var out string
 		err := r.waitActivity("running pre-push verification", func() error {
 			var hookErr error
-			out, hookErr = g.PrePush(r.ctx, r.worktree, "origin", r.branch, sha, remoteSHA)
+			out, hookErr = g.PrePush(r.ctx, r.worktree, "origin", r.branch, sha, remoteSHA,
+				func(ctx context.Context, out io.Writer, name string, args []string) error {
+					return r.env.Run(ctx, 0, envexec.Cmd{Name: name, Args: args, Stdout: out, Stderr: out})
+				})
 			return hookErr
 		})
 		if err == nil || !transientPrePushFailure(out) {
@@ -1607,6 +1622,10 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
+// Validate reports what Run would refuse, for a caller that hands the run to
+// another process and has to fail before that.
+func (o Options) Validate() error { return o.withDefaults().validate() }
+
 func (o Options) validate() error {
 	if o.MaxIter < 1 {
 		return fmt.Errorf("max-iter must be >= 1")
@@ -1638,6 +1657,9 @@ func (o Options) validate() error {
 	}
 	if o.Repo == "" || o.RepoRoot == "" {
 		return fmt.Errorf("repo and repo root are required")
+	}
+	if o.Review.Runs < 1 || o.Review.Runs > review.MaxRuns {
+		return fmt.Errorf("reviewers must be between 1 and %d", review.MaxRuns)
 	}
 	return nil
 }

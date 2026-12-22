@@ -111,7 +111,7 @@ func TestFixSessionPromptsRequireACleanWorktree(t *testing.T) {
 // billed to the fix session.
 func TestFixPromptsTellTheSessionNotToWaitForCI(t *testing.T) {
 	for name, prompt := range map[string]string{
-		"ci fix":           ciFixPrompt(12, "[]"),
+		"ci fix":           ciFixPrompt(12, "[]", false),
 		"fix round":        fixRoundPrompt(promptTarget{number: 12, branch: "", branchOnly: false, offline: false}, "## Summary\n\nfine"),
 		"suggestion round": suggestionRoundPrompt(promptTarget{number: 12, branch: "", branchOnly: false, offline: false}, "## Summary\n\nfine"),
 	} {
@@ -125,7 +125,7 @@ func TestFixPromptsTellTheSessionNotToWaitForCI(t *testing.T) {
 // over can miss checks that fail a minute later. A session that fixes only
 // that list leaves the rest to another full CI round and fix attempt.
 func TestCIFixPromptAsksForTheChecksThatFailedSinceTheSnapshot(t *testing.T) {
-	prompt := ciFixPrompt(12, "[]")
+	prompt := ciFixPrompt(12, "[]", false)
 	for _, want := range []string{"first failure", "gh pr checks 12", "do not wait for checks that are still running"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("CI fix prompt is missing %q:\n%s", want, prompt)
@@ -135,7 +135,7 @@ func TestCIFixPromptAsksForTheChecksThatFailedSinceTheSnapshot(t *testing.T) {
 
 func TestPRFixPromptsRequireACommentBlock(t *testing.T) {
 	for name, prompt := range map[string]string{
-		"ci fix":           ciFixPrompt(12, "[]"),
+		"ci fix":           ciFixPrompt(12, "[]", false),
 		"review fix":       fixRoundPrompt(promptTarget{number: 12, branch: "", branchOnly: false, offline: false}, "## Summary\n\nfine"),
 		"suggestion round": suggestionRoundPrompt(promptTarget{number: 12, branch: "", branchOnly: false, offline: false}, "## Summary\n\nfine"),
 	} {

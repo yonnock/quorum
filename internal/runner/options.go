@@ -60,6 +60,8 @@ func LoopOptions(cfg config.Config, p paths.P, t Tools, repo, repoRoot string, n
 		MaxIter:              cfg.MaxIter,
 		MaxCIFixes:           cfg.MaxCIFixes,
 		FixTimeout:           cfg.FixTimeout,
+		TestSlots:            cfg.TestSlots,
+		SlotsDir:             p.SlotsDir(),
 		DivergenceScan:       cfg.DivergenceScan,
 		DivergenceEscalateTo: slices.Clone(cfg.DivergenceEscalateTo),
 		DivergenceTimeout:    cfg.ReviewTimeout,

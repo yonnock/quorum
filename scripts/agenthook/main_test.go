@@ -367,11 +367,13 @@ func hookPath(t *testing.T, name string) string {
 
 func projectRoot(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("could not locate hook test")
+	// go test starts in the package directory. runtime.Caller has no usable
+	// path under -trimpath, which quorum sets for every check it runs.
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return filepath.Join(filepath.Dir(file), "..", "..")
+	return root
 }
 
 func runScript(t *testing.T, repo, path, stdin string, extraEnv []string) (string, error) {

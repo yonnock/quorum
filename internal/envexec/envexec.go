@@ -30,6 +30,10 @@ type Env struct {
 	// TmpDir becomes TMPDIR for every command, so the run's scratch files,
 	// including what tools leak, go away with the run. Empty keeps TMPDIR.
 	TmpDir string
+	// BaseRef is the remote-tracking ref the change is compared against. Every
+	// command sees it as QUORUM_BASE_REF, so a repository's checks and its
+	// pre-push hook can use the parent branch of a stacked pull request.
+	BaseRef string
 	// DirenvBin is the resolved direnv path. Empty falls back to a PATH lookup,
 	// which is wrong under launchd and right everywhere else.
 	DirenvBin string
@@ -50,6 +54,9 @@ func (e Env) Run(ctx context.Context, timeout time.Duration, c Cmd) error {
 	env, err := commandEnv(e.GitConfig, e.GitHooksPath, e.TmpDir)
 	if err != nil {
 		return err
+	}
+	if e.BaseRef != "" {
+		env = setEnv(env, "QUORUM_BASE_REF", e.BaseRef)
 	}
 	return proc.Run(ctx, timeout, proc.Spec{
 		Name:   name,

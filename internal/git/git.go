@@ -302,7 +302,11 @@ func (g G) Push(ctx context.Context, dir, remote, branch, sha string) (string, e
 // PrePush runs the configured pre-push hook against HEAD.  A failed push by
 // itself cannot tell a local hook failure from a remote rejection; this probe
 // can.
-func (g G) PrePush(ctx context.Context, dir, remote, branch, sha, remoteSHA string) (string, error) {
+//
+// run executes the command in the environment the repository's checks run in. A
+// hook that verifies an earlier check compares the settings of both, and one
+// started without the project's toolchain can fail for that reason alone.
+func (g G) PrePush(ctx context.Context, dir, remote, branch, sha, remoteSHA string, run HookRunner) (string, error) {
 	input, err := os.CreateTemp("", "quorum-pre-push-*")
 	if err != nil {
 		return "", err
@@ -320,8 +324,13 @@ func (g G) PrePush(ctx context.Context, dir, remote, branch, sha, remoteSHA stri
 	if err != nil {
 		return "", err
 	}
-	return g.runCombined(ctx, dir, "hook", "run", "--ignore-missing", "--to-stdin="+filepath.Clean(path), "pre-push", "--", remote, url)
+	var out bytes.Buffer
+	err = run(ctx, &out, g.Bin, g.args([]string{"hook", "run", "--ignore-missing", "--to-stdin=" + filepath.Clean(path), "pre-push", "--", remote, url}))
+	return out.String(), err
 }
+
+// HookRunner runs one git command and writes everything it prints to out.
+type HookRunner func(ctx context.Context, out io.Writer, name string, args []string) error
 
 func (g G) PrePushPath(ctx context.Context, dir string) (string, error) {
 	return g.run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push")

@@ -156,7 +156,7 @@ func (r *run) pushBranchWithFixes() error {
 			return err
 		}
 		r.enter(PhaseFix)
-		step, err := r.fixStep(fmt.Sprintf("push-fix-%d", number), pushFixPrompt(r.branch, tailLines(logPath, pushLogTailLines)))
+		step, err := r.fixStep(fmt.Sprintf("push-fix-%d", number), pushFixPrompt(r.branch, tailLines(logPath, pushLogTailLines), r.prompt.testCmd != ""))
 		if err != nil {
 			return err
 		}
