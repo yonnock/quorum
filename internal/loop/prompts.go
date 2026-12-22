@@ -24,6 +24,8 @@ type promptTarget struct {
 	branch     string
 	branchOnly bool
 	offline    bool
+	// testCmd is the local gate the pipeline runs after each offline round.
+	testCmd string
 }
 
 func (t promptTarget) name() string {
@@ -85,6 +87,9 @@ DISPUTED FINDINGS:
 followed by short numbered rebuttals, one per disputed finding, each naming the finding and why it is wrong. Use this marker only for Blocker/Critical findings you are confident are incorrect, never to avoid work, and never together with code changes that already resolve the finding.`,
 		target, pipeline, pushRules, decision)
 
+	if t.testCmd != "" {
+		rules += fmt.Sprintf(gateRule, t.testCmd)
+	}
 	if repoRules != "" {
 		rules += fmt.Sprintf(`
 
@@ -94,6 +99,18 @@ This repository additionally defines its own rules below. The external review en
 	}
 	return rules
 }
+
+// gateRule keeps the full gate in one place. The session follows the
+// repository's instructions, and those often demand every check before a push.
+// Without this rule it ran the gate, seeded an application and compared
+// screenshots in each round, and then the pipeline ran the gate again.
+const gateRule = `
+
+Checks:
+- After every step the pipeline runs this command itself and hands you any failure: %s
+- Do not run that command, a repository-wide check, a full test suite or a pre-push gate yourself, even where the repository's instructions ask for it before a push. The push is the pipeline's, and so is that check.
+- Run only the tests and linters that cover the lines you changed. Regression tests for your fixes stay required.
+- Do not install, start or seed an application stack and do not take or compare screenshots, unless a finding cannot be understood or fixed without it.`
 
 func firstPrompt(rules, prContext, step string) string {
 	return fmt.Sprintf("%s\n\n## Pull request\n\n%s\n\n## Current step\n\n%s", rules, prContext, step)
@@ -134,7 +151,7 @@ Last lines of its output:
 
 %s
 
-Fix the problems, run the command yourself to confirm it passes, and commit. Do not push; the pipeline reruns the command for you.
+Fix the problems and commit. Confirm each fix with the failing test or check alone, not with the whole command: the pipeline reruns that for you. Do not push.
 
 End your final message with a line that is exactly:
 %s

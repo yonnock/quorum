@@ -29,6 +29,7 @@ func optionsFixture() (config.Config, paths.P, Tools) {
 	cfg.MaxIter = 4
 	cfg.MaxCIFixes = 5
 	cfg.FixTimeout = 11 * time.Minute
+	cfg.TestSlots = 2
 	cfg.DivergenceScan = true
 	cfg.DivergenceEscalateTo = []string{"example-user"}
 	cfg.Sandboxed = true
@@ -37,6 +38,7 @@ func optionsFixture() (config.Config, paths.P, Tools) {
 	cfg.FixSuggestions = false
 	cfg.LoopMode = config.LoopOnline
 	p := paths.P{
+		StateDir:    "/state",
 		ReviewRuns:  "/cache/review-runs",
 		BabysitRuns: "/cache/babysit-runs",
 		DepsCache:   "/cache/deps",
@@ -97,6 +99,8 @@ func TestLoopOptionsMapsEveryConfigKey(t *testing.T) {
 		MaxIter:              4,
 		MaxCIFixes:           5,
 		FixTimeout:           11 * time.Minute,
+		TestSlots:            2,
+		SlotsDir:             "/state/test-slots",
 		DivergenceScan:       true,
 		DivergenceEscalateTo: []string{"example-user"},
 		DivergenceTimeout:    7 * time.Minute,

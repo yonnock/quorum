@@ -181,6 +181,7 @@ generation.
 | `--offline` | Iterate locally, push once at the end | on, `LOOP_MODE=offline` |
 | `--online` | Push and wait for CI after every fix round | off, `LOOP_MODE=online` |
 | `--test-cmd CMD` | Shell command the offline loop runs as its test gate | `~/.config/quorum/testcmd/<owner>/<repo>`, else `.quorum/testcmd` on the base branch, else none |
+| `--detach` | Continue in the background and print the PID, the log path and how to wait | off |
 | `--divergence-scan` | Analyze all rounds after the limit, write a report, then stop | off |
 | `--draft` | Work on a draft PR | off, or `BABYSIT_DRAFTS=1` |
 | `--local` | Ignore any open PR and work on the pushed branch only | off |
@@ -195,6 +196,24 @@ generation.
 | `--allow-envrc-change` | Allow `direnv allow` when the target changed `.envrc` | off |
 | `--keep-worktree` | Keep the worktree after success | off |
 | `-h`, `--help` | Show the help | |
+
+### Long runs from a script or an agent
+
+A run can take longer than the shell or agent that started it allows for a
+background command. An offline run stopped that way loses every unpushed round.
+`--detach` checks the arguments, starts the run in its own session and returns
+with the PID, the log path and a command that waits for the end. The last log
+line is `quorum: exit N` with the usual exit code. Waiting can be repeated;
+stopping the wait does not stop the run.
+
+### Who runs the checks
+
+With a test command, the pipeline runs it after every offline round. Fix
+sessions are told not to run it, repository-wide checks or an application stack
+themselves, and to test only the lines they changed. Give the test command
+everything the pre-push hook demands: both run in the same environment, with
+`QUORUM_BASE_REF` set to the base, for example `origin/main`. Otherwise the hook rejects the only push
+of the run and one more fix session has to repeat the checks.
 
 Failed runs always keep their worktree for inspection, regardless of
 `--keep-worktree`. The normal cache collector removes old failed runs after the
@@ -435,6 +454,7 @@ FIX_EFFORT=""            # codex: minimal..ultra, claude: low..max, grok: low..h
 MAX_ITER=12
 MAX_CI_FIXES=3
 FIX_TIMEOUT="2h"         # per fix step; keep it above your CI runtime
+TEST_SLOTS=0             # test commands of all babysit runs at once, the rest waits; 0 sets no limit
 DIVERGENCE_SCAN=0        # analyze the current run after MAX_ITER, then stop
 DIVERGENCE_ESCALATE_TO="" # users or org/team slugs to mention, without @
 SANDBOXED=0
@@ -556,6 +576,10 @@ of otherwise identical build output. Projects can opt out with
 - `NICE` lowers the priority of the whole review process tree.
 - `LOAD_LIMIT` is off by default. Turned on, it holds new reviews back while the
   machine is busy; they start on a later poll.
+- `TEST_SLOTS` bounds how many babysit runs execute their local test command at
+  once. A run without a slot shows "waiting for a free test slot" and continues
+  when another command ends. Reviews, fix sessions and CI waits take no slot:
+  they mostly wait for the network. `0`, the default, sets no limit.
 - `HISTORY` is how many finished runs the dashboard reads. It counts runs, not
   pull requests, so four reviews of the same one are four of the twenty; they
   share one line on screen, which says how many they were.

@@ -64,6 +64,9 @@ type Config struct {
 	MaxIter    int
 	MaxCIFixes int
 	FixTimeout time.Duration
+	// TestSlots is how many test commands of all babysit runs on this machine
+	// may run at once. Further ones wait. 0 sets no limit.
+	TestSlots int
 	// DivergenceScan runs one read-only analysis after MaxIter is exhausted.
 	// Escalation targets are GitHub users or org/team slugs without a leading @.
 	DivergenceScan       bool
@@ -461,6 +464,8 @@ func (c *Config) set(key, value string) (problem string) {
 		integer(&c.MaxCIFixes, 0, -1)
 	case "FIX_TIMEOUT":
 		duration(&c.FixTimeout)
+	case "TEST_SLOTS":
+		integer(&c.TestSlots, 0, -1)
 	case "DIVERGENCE_SCAN":
 		boolean(&c.DivergenceScan)
 	case "DIVERGENCE_ESCALATE_TO":
@@ -589,6 +594,7 @@ func (c Config) render() string {
 	w("MAX_ITER=%d\t\t# review -> fix rounds before giving up\n", c.MaxIter)
 	w("MAX_CI_FIXES=%d\t\t# CI fix attempts per green-CI phase\n", c.MaxCIFixes)
 	w("FIX_TIMEOUT=%q\t\t# per fix step; keep above your CI runtime\n", FormatDuration(c.FixTimeout))
+	w("TEST_SLOTS=%d\t\t# test commands of all babysit runs at once, the rest waits; 0 sets no limit\n", c.TestSlots)
 	w("DIVERGENCE_SCAN=%s\t# analyze the round history after MAX_ITER\n", bit(c.DivergenceScan))
 	w("DIVERGENCE_ESCALATE_TO=%q\t# users or org/team slugs, without @\n",
 		strings.Join(c.DivergenceEscalateTo, " "))

@@ -830,6 +830,8 @@ func phaseSegment(w *ui.Writer, p loop.Progress, now time.Time) (string, string)
 	switch p.Phase {
 	case loop.PhaseStarting:
 		what = "preparing"
+	case loop.PhaseQueued:
+		what = "waiting for a free test slot"
 	case loop.PhaseCI:
 		what = "waiting for CI"
 		if p.SideReview != "" {

@@ -184,6 +184,7 @@ func TestRoundTrip(t *testing.T) {
 	want.Post = false
 	want.FixEffort = "high"
 	want.MaxIter = 4
+	want.TestSlots = 2
 	want.FixTimeout = 90 * time.Minute
 	want.DivergenceScan = true
 	want.DivergenceEscalateTo = []string{"example-user", "acme/platform"}

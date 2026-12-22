@@ -650,3 +650,36 @@ esac
 		t.Fatalf("push fixes = %d, want none", r.pushFixTotal)
 	}
 }
+
+// A pre-push hook can check that the test gate already passed for the same
+// settings. It only can when both see the same environment.
+func TestPrePushRunsInTheEnvironmentOfTheTestCommand(t *testing.T) {
+	t.Setenv("GOFLAGS", "")
+	dir := t.TempDir()
+	const show = `echo "$GOFLAGS|$TMPDIR|$QUORUM_BASE_REF"`
+	bin := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \"$1 $2\" in\n  \"remote get-url\") echo example.invalid:acme/api.git ;;\n  \"hook run\") " + show + " ;;\nesac\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &run{
+		ctx: context.Background(), rep: nopReporter{}, worktree: dir, branch: "feature/crumb-tray",
+		env: envexec.Env{Worktree: dir, TmpDir: filepath.Join(dir, "tmp"), BaseRef: "origin/parent"},
+		o:   Options{TestCmd: show},
+	}
+	hook, err := r.prePushWithRetry(git.New(bin), "head-sha", "base-sha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "tests.log")
+	if err := r.runTestCmd(logPath); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "-trimpath|" + r.env.TmpDir + "|origin/parent\n"; hook != want || string(gate) != want {
+		t.Fatalf("hook saw %q, test command saw %q, want %q for both", hook, gate, want)
+	}
+}

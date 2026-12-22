@@ -56,6 +56,9 @@ func (p P) LastPollFile() string { return filepath.Join(p.StateDir, "last-poll")
 // CacheSizeFile is the last cache measurement, kept for the next process.
 func (p P) CacheSizeFile() string { return filepath.Join(p.StateDir, "cache-size") }
 
+// SlotsDir holds the lock files that bound concurrent test commands.
+func (p P) SlotsDir() string { return filepath.Join(p.StateDir, "test-slots") }
+
 // PollLock serialises polls.
 func (p P) PollLock() string { return filepath.Join(p.StateDir, "poll.lock") }
 

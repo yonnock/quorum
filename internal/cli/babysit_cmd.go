@@ -32,7 +32,7 @@ var babysitFlags = flagSet{
 	"engine": takesValue, "model": takesValue, "effort": takesValue, "reviewers": takesValue,
 	"review-engine": takesValue, "review-model": takesValue, "review-effort": takesValue,
 	"max-iter": takesValue, "max-ci-fixes": takesValue, "fix-timeout": takesValue,
-	"offline": noValue, "online": noValue, "test-cmd": takesValue,
+	"offline": noValue, "online": noValue, "test-cmd": takesValue, "detach": noValue,
 	"divergence-scan": noValue, "draft": noValue, "local": noValue,
 	"no-resolve-conflicts": noValue, "no-fix-suggestions": noValue, "auto-merge": noValue,
 	"sandboxed": noValue, "interactive": noValue, "verbose": noValue, "no-notify": noValue,
@@ -58,6 +58,20 @@ func babysitAutoMerge(cfg config.Config, args *args) (bool, error) {
 }
 
 func (a *app) cmdBabysit(argv []string) int {
+	detached := os.Getenv(detachedEnv) != ""
+	// Fix sessions inherit the environment, and a babysit run of their own must
+	// not mistake itself for this one.
+	if err := os.Unsetenv(detachedEnv); err != nil {
+		return a.die("%v", err)
+	}
+	code := a.babysit(argv, detached)
+	if detached {
+		a.out.Printf("quorum: exit %d\n", code)
+	}
+	return code
+}
+
+func (a *app) babysit(argv []string, detached bool) int {
 	args, err := parseArgs(argv, babysitFlags)
 	if err != nil {
 		return a.die("%v", err)
@@ -161,6 +175,13 @@ func (a *app) cmdBabysit(argv []string) int {
 		if o.TestCmd, o.TestCmdSet, err = config.RepoTestCmd(a.p.TestCmdDir, o.Repo); err != nil {
 			return a.die("reading the test command for %s: %v", o.Repo, err)
 		}
+	}
+
+	if args.boolean("detach") && !detached {
+		if o.Interactive {
+			return a.die("--detach and --interactive exclude each other: a detached run has no terminal to ask on")
+		}
+		return a.detachBabysit(argv, repo, number)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -371,6 +392,11 @@ for this run only, as AUTO_MERGE=1 does for every run. AUTO_MERGE_AUTHORS and
 AUTO_MERGE_TIMEOUT still apply. Pair it with --no-fix-suggestions when the
 merge matters more than the leftover Suggestions.
 
+TEST_SLOTS=N lets at most N test commands of all babysit runs on this machine
+work at once; further ones wait for a free slot. --detach returns at once and lets the run continue in its own
+session, so a shell or agent that stops its background commands cannot take the
+unpushed rounds with it.
+
 The fix sessions run with the engine's sandbox and approvals bypassed by
 default (codex: --dangerously-bypass-approvals-and-sandbox, claude:
 --dangerously-skip-permissions, grok: --always-approve): they must run tests,
@@ -394,6 +420,8 @@ Options:
   --test-cmd CMD         Shell command the offline loop runs as its local test gate.
                          Default: ~/.config/quorum/testcmd/<owner>/<repo>, else the
                          repo's .quorum/testcmd on the base branch, else none
+  --detach               Continue in the background; print the PID, the log and how
+                         to wait for the run
   --divergence-scan      Analyze the round history after --max-iter, then stop
   --draft                Work on a draft PR (standing default: BABYSIT_DRAFTS=1)
   --local                Ignore any open PR: review and fix the pushed branch,
