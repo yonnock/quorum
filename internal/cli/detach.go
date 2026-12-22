@@ -6,10 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/yungweng/quorum/internal/prkey"
+	"github.com/yungweng/quorum/internal/runtmp"
 )
 
 // detachedEnv marks the background child of a --detach run. The child ends its
@@ -39,7 +41,7 @@ func (a *app) detachBabysit(argv []string, repo string, number int) int {
 	defer logFile.Close()
 
 	cmd := exec.Command(self, append([]string{"babysit"}, argv...)...)
-	cmd.Env = append(os.Environ(), detachedEnv+"=1")
+	cmd.Env = append(os.Environ(), detachedEnv+"=1", "TMPDIR="+outerTmpDir(os.TempDir()))
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -47,8 +49,10 @@ func (a *app) detachBabysit(argv []string, repo string, number int) int {
 	}
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
-	a.out.Printf("detached  pid %d\nlog       %s\nwait      while kill -0 %d 2>/dev/null; do sleep 20; done; tail -n 40 '%s'\nstop      kill %d\n",
-		pid, logPath, pid, logPath, pid)
+	log := shellQuote(logPath)
+	// The exit line ends the wait even if the system reused the PID.
+	a.out.Printf("detached  pid %d\nlog       %s\nwait      while kill -0 %d 2>/dev/null && ! grep -q '^quorum: exit ' %s; do sleep 20; done; tail -n 40 %s\nstop      kill %d\n",
+		pid, logPath, pid, log, log, pid)
 	return exitOK
 }
 
@@ -61,4 +65,18 @@ func detachTarget(number int) error {
 		return errors.New("--detach needs a PR number")
 	}
 	return nil
+}
+
+// outerTmpDir leaves the private temp directory of a run that starts a detached
+// one. That directory goes away with the outer run, and the detached run
+// outlives it.
+func outerTmpDir(dir string) string {
+	if strings.HasPrefix(filepath.Base(dir), runtmp.Prefix) {
+		return filepath.Dir(dir)
+	}
+	return dir
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

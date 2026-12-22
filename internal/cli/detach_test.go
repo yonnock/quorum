@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -35,5 +36,21 @@ func TestDetachRefusesARunWithoutAPRNumber(t *testing.T) {
 	}
 	if err := detachTarget(42); err != nil {
 		t.Errorf("PR 42 was refused: %v", err)
+	}
+}
+
+func TestADetachedRunLeavesThePrivateTempDirOfItsStarter(t *testing.T) {
+	if got := outerTmpDir("/tmp/quorum-123"); got != "/tmp" {
+		t.Errorf("temp dir = %q, want the one around the outer run", got)
+	}
+	if got := outerTmpDir("/tmp/example"); got != "/tmp/example" {
+		t.Errorf("temp dir = %q, want it unchanged", got)
+	}
+}
+
+func TestShellQuoteKeepsApostrophes(t *testing.T) {
+	out, err := exec.Command("/bin/sh", "-c", "printf %s "+shellQuote("/tmp/team's runs")).Output()
+	if err != nil || string(out) != "/tmp/team's runs" {
+		t.Fatalf("shell read %q, %v", out, err)
 	}
 }
