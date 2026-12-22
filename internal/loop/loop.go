@@ -1658,6 +1658,9 @@ func (o Options) validate() error {
 	if o.Repo == "" || o.RepoRoot == "" {
 		return fmt.Errorf("repo and repo root are required")
 	}
+	if o.Review.Runs < 1 || o.Review.Runs > review.MaxRuns {
+		return fmt.Errorf("reviewers must be between 1 and %d", review.MaxRuns)
+	}
 	return nil
 }
 

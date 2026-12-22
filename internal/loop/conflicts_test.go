@@ -124,7 +124,10 @@ func TestRefuseDraft(t *testing.T) {
 }
 
 func TestLocalRunRejectsAPullRequestNumber(t *testing.T) {
-	o := Options{Repo: "acme/api", RepoRoot: "/tmp/x", MaxIter: 1, Local: true, Number: 42}
+	o := Options{
+		Repo: "acme/api", RepoRoot: "/tmp/x", MaxIter: 1, Local: true, Number: 42,
+		Review: review.Options{Runs: 1},
+	}
 	if err := o.validate(); err == nil ||
 		!strings.Contains(err.Error(), "local") {
 		t.Fatalf("validate = %v, want a refusal of the PR number", err)

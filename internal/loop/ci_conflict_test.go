@@ -277,4 +277,11 @@ func TestOfflineCIFixPassesTheLocalGateBeforeEachPush(t *testing.T) {
 	if pushed := f.git(f.origin, "rev-parse", "refs/heads/feature"); pushed != r.headSHA {
 		t.Fatalf("origin/feature = %s, want %s", pushed, r.headSHA)
 	}
+	data, err := os.ReadFile(passes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := strings.Fields(string(data)); len(runs) != 2 || runs[0] == runs[1] {
+		t.Fatalf("gate runs = %v, want one each for the repair and the base merge", runs)
+	}
 }

@@ -330,12 +330,16 @@ func (r *run) refreshBaseAfterCIFix() error {
 	}
 	// An offline base update stays local until the run converges. This wait
 	// is for the pushed head, though, so the merge has to reach the remote
-	// now, and with it whatever the update queued for the pull request.
-	return r.pushGated()
+	// now, and with it whatever the update queued for the pull request. The
+	// update already passed the local gate, see publishBaseUpdate.
+	if err := r.pushBranchWithFixes(); err != nil {
+		return err
+	}
+	return r.flushFixComments()
 }
 
-// pushGated pushes commits made after the run's final push. The local gate has
-// not seen them, and a pre-push hook that asks for its pass would refuse them.
+// pushGated pushes a CI repair made after the run's final push. The local gate
+// has not seen it, and a pre-push hook that asks for its pass would refuse it.
 func (r *run) pushGated() error {
 	if r.o.Offline {
 		if err := r.ensureTestsGreen(); err != nil {

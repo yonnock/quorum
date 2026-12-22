@@ -379,7 +379,7 @@ func TestDisabledDivergenceScanHasNoArtifactsOrValidation(t *testing.T) {
 		t.Fatalf("disabled scan wrote an artifact: %v", err)
 	}
 	if err := (Options{
-		Repo: "acme/api", RepoRoot: dir, MaxIter: 1,
+		Repo: "acme/api", RepoRoot: dir, MaxIter: 1, Review: review.Options{Runs: 1},
 		DivergenceEscalateTo: []string{"bad target"},
 	}).validate(); err != nil {
 		t.Fatalf("disabled scan rejected dormant config: %v", err)

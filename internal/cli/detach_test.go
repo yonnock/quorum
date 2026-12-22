@@ -24,3 +24,16 @@ func TestDetachedMarkerDoesNotReachChildren(t *testing.T) {
 		t.Fatalf("the detached run does not end with its exit code: %q", out.String())
 	}
 }
+
+// A detached run must not read its target from the checkout later on. A
+// negative number would end up there just as a missing one does.
+func TestDetachRefusesARunWithoutAPRNumber(t *testing.T) {
+	for _, number := range []int{0, -1} {
+		if err := detachTarget(number); err == nil {
+			t.Errorf("number %d was accepted", number)
+		}
+	}
+	if err := detachTarget(42); err != nil {
+		t.Errorf("PR 42 was refused: %v", err)
+	}
+}

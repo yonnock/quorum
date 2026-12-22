@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -49,4 +50,15 @@ func (a *app) detachBabysit(argv []string, repo string, number int) int {
 	a.out.Printf("detached  pid %d\nlog       %s\nwait      while kill -0 %d 2>/dev/null; do sleep 20; done; tail -n 40 '%s'\nstop      kill %d\n",
 		pid, logPath, pid, logPath, pid)
 	return exitOK
+}
+
+// detachTarget refuses a run without a pull request of its own. Such a run
+// works on the current branch, and it would read that after this command
+// returned: a checkout that switched meanwhile would have the wrong branch
+// fixed and pushed.
+func detachTarget(number int) error {
+	if number < 1 {
+		return errors.New("--detach needs a PR number")
+	}
+	return nil
 }
