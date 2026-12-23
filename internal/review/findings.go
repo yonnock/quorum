@@ -364,7 +364,7 @@ func mergeVerifiedNotes(path, followUp string, meta promptMeta) error {
 		author = ""
 	}
 	var findings Findings
-	merged := findings.MergeNonblocking(string(data), followUp, author)
+	merged := findings.MergeNonblocking(string(data), followUp, author, meta.BaseDriftNote)
 	if err := os.WriteFile(path, []byte(merged), 0o644); err != nil {
 		return err
 	}
@@ -373,7 +373,7 @@ func mergeVerifiedNotes(path, followUp string, meta promptMeta) error {
 
 // MergeNonblocking keeps the whole review authoritative for blocking findings
 // while carrying over distinct Suggestions and Questions from the same head.
-func (f *Findings) MergeNonblocking(whole, followUp, author string) string {
+func (f *Findings) MergeNonblocking(whole, followUp, author, driftNote string) string {
 	suggestions, questions := countSection(whole, "Suggestions"), countSection(whole, "Questions")
 	whole = updateNotes(whole, followUp, "Suggestions", true)
 	whole = updateNotes(whole, followUp, "Questions", true)
@@ -382,6 +382,9 @@ func (f *Findings) MergeNonblocking(whole, followUp, author string) string {
 		summary := "Review of the whole change: " + f.Summary() + "."
 		if author != "" {
 			summary = "@" + author + ", review of the whole change: " + f.Summary() + "."
+		}
+		if driftNote != "" {
+			summary += "\n\n" + driftNote
 		}
 		whole = replaceSection(whole, "Summary", summary)
 	}

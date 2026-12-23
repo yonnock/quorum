@@ -502,10 +502,18 @@ func (r *Runner) checkout(ctx context.Context, o Options, run runPaths, tgt targ
 		if _, err := os.Stat(filepath.Join(run.worktree, ".git")); err != nil {
 			return "", "", fmt.Errorf("%w: worktree does not look like a git checkout: %s", ErrResumeUnusable, run.worktree)
 		}
-		base, err := r.Git.RevParse(ctx, run.worktree, baseRef)
-		if err != nil {
-			return "", "", err
-		}
+	}
+	// A paused run's tracking ref can still name the saved tip even after
+	// a remote rewind. Refresh it before deciding whether to reuse output.
+	if err := r.Git.FetchBranch(ctx, o.RepoRoot, baseBranch); err != nil {
+		return "", "", err
+	}
+	base, err := r.Git.RevParse(ctx, o.RepoRoot, baseRef)
+	if err != nil {
+		return "", "", err
+	}
+
+	if o.ResumeRun != "" {
 		head, err := r.Git.RevParse(ctx, run.worktree, "HEAD")
 		if err != nil {
 			return "", "", err
@@ -524,14 +532,6 @@ func (r *Runner) checkout(ctx context.Context, o Options, run runPaths, tgt targ
 			}
 		}
 		return o.resumeBase, head, nil
-	}
-
-	if err := r.Git.FetchBranch(ctx, o.RepoRoot, baseBranch); err != nil {
-		return "", "", err
-	}
-	base, err := r.Git.RevParse(ctx, o.RepoRoot, baseRef)
-	if err != nil {
-		return "", "", err
 	}
 
 	var head string

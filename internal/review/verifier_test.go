@@ -208,11 +208,12 @@ func TestVerifierFailsClosedWhenTheEngineSucceedsWithoutAReport(t *testing.T) {
 
 func TestVerifierSavesCombinedReportBeforePublication(t *testing.T) {
 	const prefix = "## Summary\n\nNo findings.\n\n## Blockers\nNone.\n## Critical\nNone.\n## Suggestions\n"
-	const whole = prefix + "None.\n## Questions\nNone.\n"
+	const drift = "Base branch moved after review: reviewed old-base, latest new-base."
+	whole := strings.Replace(prefix, "No findings.", "No findings. "+drift, 1) + "None.\n## Questions\nNone.\n"
 	const follow = prefix + "- Check the tray.\n## Questions\n- Which size?\n"
 	run, env, opts, g, head := fakeVerifier(t, whole, false)
 	o := Options{ReviewTimeout: 5 * time.Second, FinalHead: head, FollowUpReport: follow}
-	meta := promptMeta{HeadSHA: head, Author: "example-user"}
+	meta := promptMeta{HeadSHA: head, Author: "example-user", BaseDriftNote: drift}
 	if err := (&Runner{Git: g}).verify(context.Background(), o, run, env, opts, meta, nil, NopReporter{}); err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +222,10 @@ func TestVerifierSavesCombinedReportBeforePublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(data)
+	summary, _, _ := strings.Cut(body, "## Blockers")
+	if strings.Count(summary, drift) != 1 {
+		t.Fatalf("expected one base drift warning in the summary: %s", summary)
+	}
 	var f Findings
 	f.countFindings(body)
 	if f.Blocking() != 0 || f.Suggestions != 1 || f.Questions != 1 || !strings.Contains(body, "@example-user") || !strings.Contains(body, f.Summary()) || strings.Contains(body, "No findings.") || !strings.Contains(body, "Check the tray.") || !strings.Contains(body, "Which size?") {

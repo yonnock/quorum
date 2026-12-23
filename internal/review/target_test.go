@@ -254,18 +254,28 @@ func TestResumeRequiresMatchingReviewScope(t *testing.T) {
 }
 
 func TestResumeRejectsRewoundComparisonBoundary(t *testing.T) {
-	run, _, _, g, head := fakeVerifier(t, goodComment, false)
+	run, _, _, g, firstBase := fakeVerifier(t, goodComment, false)
 	runTestGit(t, run.worktree, "commit", "--allow-empty", "-qm", "Second base")
 	base := runTestGit(t, run.worktree, "rev-parse", "HEAD")
 	runTestGit(t, run.worktree, "commit", "--allow-empty", "-qm", "Feature")
 	tgt := targetForTest(42, false)
 	tgt.PR.HeadRefOid = runTestGit(t, run.worktree, "rev-parse", "HEAD")
-	o := Options{Repo: "acme/api", ResumeRun: run.output}
+	// Leave origin/main at the saved tip while only the remote rewinds.
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	runTestGit(t, run.worktree, "clone", "--bare", "-q", ".", origin)
+	runTestGit(t, origin, "update-ref", "refs/heads/main", base)
+	runTestGit(t, run.worktree, "remote", "add", "origin", origin)
+	runTestGit(t, run.worktree, "fetch", "-q", "origin", "main")
+	runTestGit(t, origin, "update-ref", "refs/heads/main", firstBase, base)
+	if got := runTestGit(t, run.worktree, "rev-parse", "origin/main"); got != base {
+		t.Fatalf("tracking ref = %s, want stale tip %s", got, base)
+	}
+	o := Options{Repo: "acme/api", RepoRoot: run.worktree, ResumeRun: run.output}
 	if err := applyRunTarget(&o, newRunTarget(o, tgt, "main", base)); err != nil {
 		t.Fatal(err)
 	}
 	r := Runner{Git: g}
-	if _, _, err := r.checkout(context.Background(), o, run, tgt, "main", head); !errors.Is(err, ErrResumeUnusable) {
+	if _, _, err := r.checkout(context.Background(), o, run, tgt, "main", "origin/main"); !errors.Is(err, ErrResumeUnusable) {
 		t.Fatalf("resume after base rewind: %v", err)
 	}
 }

@@ -237,7 +237,7 @@ func checkFollowUpRebuttal(t *testing.T, opts Options, wholeCritical int, wholeE
 			comment = "## Critical\nNone.\n## Suggestions\nNone.\n## Questions\nNone."
 		}
 		if o.FollowUpReport != "" {
-			comment = findings.MergeNonblocking(comment, o.FollowUpReport, "")
+			comment = findings.MergeNonblocking(comment, o.FollowUpReport, "", "")
 		}
 		return &review.Result{Findings: findings, CommentBody: comment}, nil
 	})
@@ -287,7 +287,7 @@ func TestWholeReviewKeepsDistinctFollowUpNotesForTriage(t *testing.T) {
 			t.Errorf("wrong whole review scope: %+v", o)
 		}
 		got := review.Findings{HeadSHA: o.HeadSHA}
-		body := got.MergeNonblocking(whole, o.FollowUpReport, "")
+		body := got.MergeNonblocking(whole, o.FollowUpReport, "", "")
 		return &review.Result{Findings: got, CommentBody: body}, nil
 	}), 2)
 	r.coverage = coverage{head: f.featureSHA, report: follow, followUp: true, whole: 1}
