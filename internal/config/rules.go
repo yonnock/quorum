@@ -52,3 +52,9 @@ func RepoTestCmd(dir, repo string) (cmd string, set bool, err error) {
 	}
 	return strings.TrimSpace(string(b)), true, nil
 }
+
+// RepoQuickCheck reads the user-local quick check for repo from dir
+// (~/.config/quorum/quickcheck), which works like the test command root.
+func RepoQuickCheck(dir, repo string) (cmd string, set bool, err error) {
+	return RepoTestCmd(dir, repo)
+}

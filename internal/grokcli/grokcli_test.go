@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yungweng/quorum/internal/engine/spec"
 	"github.com/yungweng/quorum/internal/envexec"
 	"github.com/yungweng/quorum/internal/usagelimit"
 )
@@ -275,7 +276,7 @@ case "$@" in
 esac
 echo '`+envelope+`'`)
 	out := filepath.Join(t.TempDir(), "reviewer-1.md")
-	if err := (Options{Bin: bin}).Review(context.Background(), env, 0, "base", "", out, io.Discard); err != nil {
+	if err := (Options{Bin: bin}).Review(context.Background(), env, 0, spec.ReviewTask{BaseRef: "base"}, out, io.Discard); err != nil {
 		t.Fatalf("Review: %v", err)
 	}
 	if b, _ := os.ReadFile(out); string(b) != "all done" {

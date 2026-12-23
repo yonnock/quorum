@@ -88,3 +88,13 @@ func TestPromptsCarryRepositoryRules(t *testing.T) {
 		}
 	}
 }
+
+// A clean follow-up must not read like a review of the whole change.
+func TestFollowUpPromptsNameWhatTheReviewCovers(t *testing.T) {
+	m := promptMeta{BaseRef: "origin/main", HeadSHA: "head-sha", Since: "0123abc"}
+	for name, prompt := range map[string]string{"aggregator": aggregatorPrompt(m), "verifier": verifierPrompt(m)} {
+		if !strings.Contains(prompt, "up to commit 0123abc") || !strings.Contains(prompt, "State in the summary") {
+			t.Errorf("the %s prompt does not name the scope", name)
+		}
+	}
+}

@@ -111,7 +111,7 @@ func TestEnsureTestsGreenGatesOnTheConfiguredCommand(t *testing.T) {
 // The repo's own gate must come from the base branch, never from the change
 // under review: the fake git only answers for origin/main and fails on any
 // other call, so a read from the worktree or the PR head would blow up here.
-func TestResolveRepoTestCmdReadsTheBaseBranchVersion(t *testing.T) {
+func TestResolveRepoCmdReadsTheBaseBranchVersion(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "git")
 	script := `#!/bin/sh
 set -eu
@@ -126,7 +126,7 @@ esac
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := resolveRepoTestCmd(context.Background(), git.New(bin), t.TempDir(), "main")
+	got, err := resolveRepoCmd(context.Background(), git.New(bin), t.TempDir(), "main", RepoTestCmdPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ esac
 }
 
 // A base branch without the file simply means no repo-provided gate.
-func TestResolveRepoTestCmdMissingFileMeansNoGate(t *testing.T) {
+func TestResolveRepoCmdMissingFileMeansNoGate(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "git")
 	script := `#!/bin/sh
 set -eu
@@ -150,9 +150,9 @@ esac
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := resolveRepoTestCmd(context.Background(), git.New(bin), t.TempDir(), "main")
+	got, err := resolveRepoCmd(context.Background(), git.New(bin), t.TempDir(), "main", RepoTestCmdPath)
 	if err != nil || got != "" {
-		t.Fatalf("resolveRepoTestCmd = %q, %v; want empty and no error", got, err)
+		t.Fatalf("resolveRepoCmd = %q, %v; want empty and no error", got, err)
 	}
 }
 

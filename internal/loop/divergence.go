@@ -48,15 +48,16 @@ type divergenceTrace struct {
 }
 
 type divergenceRoundTrace struct {
-	Round            int       `json:"round"`
-	ReviewedSHA      string    `json:"reviewed_sha"`
-	ReviewComment    string    `json:"review_comment"`
-	ReviewCommentURL string    `json:"review_comment_url,omitempty"`
-	Blockers         int       `json:"blockers"`
-	Critical         int       `json:"critical"`
-	Suggestions      int       `json:"suggestions"`
-	Questions        int       `json:"questions"`
-	Fix              *fixTrace `json:"fix,omitempty"`
+	DisputedFollowUp *divergenceRoundTrace `json:"disputed_follow_up,omitempty"`
+	Round            int                   `json:"round"`
+	ReviewedSHA      string                `json:"reviewed_sha"`
+	ReviewComment    string                `json:"review_comment"`
+	ReviewCommentURL string                `json:"review_comment_url,omitempty"`
+	Blockers         int                   `json:"blockers"`
+	Critical         int                   `json:"critical"`
+	Suggestions      int                   `json:"suggestions"`
+	Questions        int                   `json:"questions"`
+	Fix              *fixTrace             `json:"fix,omitempty"`
 }
 
 type fixTrace struct {
@@ -140,12 +141,19 @@ func (r *run) startDivergenceTrace() {
 }
 
 func (r *run) traceReview(round int, findings review.Findings, comment string) {
-	r.divergenceTrace.Rounds = append(r.divergenceTrace.Rounds, divergenceRoundTrace{
+	entry := divergenceRoundTrace{
 		Round: round, ReviewedSHA: findings.HeadSHA, ReviewComment: comment,
 		ReviewCommentURL: findingsCommentURL(findings),
 		Blockers:         findings.Blockers, Critical: findings.Critical,
 		Suggestions: findings.Suggestions, Questions: findings.Questions,
-	})
+	}
+	rounds := r.divergenceTrace.Rounds
+	if len(rounds) > 0 && rounds[len(rounds)-1].Round == round {
+		previous := rounds[len(rounds)-1]
+		entry.DisputedFollowUp = &previous
+		rounds = rounds[:len(rounds)-1]
+	}
+	r.divergenceTrace.Rounds = append(rounds, entry)
 	r.writeDivergenceTrace()
 }
 

@@ -3,6 +3,8 @@ package headless
 import (
 	"strings"
 	"testing"
+
+	"github.com/yungweng/quorum/internal/engine/spec"
 )
 
 func TestClassifyRecognisesQuotaRefusals(t *testing.T) {
@@ -29,15 +31,24 @@ func TestClassifyRecognisesQuotaRefusals(t *testing.T) {
 // repo without rules gets exactly the prompt it always got.
 func TestReviewPromptCarriesRepositoryRules(t *testing.T) {
 	rules := "- No new UI components; reuse existing ones first (Blocker)."
-	with := reviewPrompt("origin/main", "diff", rules)
+	with := reviewPrompt(spec.ReviewTask{BaseRef: "origin/main", Rules: rules}, "diff")
 	if !strings.Contains(with, rules) {
 		t.Errorf("rules missing from prompt: %s", with)
 	}
 	if !strings.Contains(with, "real finding you must report") {
 		t.Error("rules block lost its severity framing")
 	}
-	without := reviewPrompt("origin/main", "diff", "")
+	without := reviewPrompt(spec.ReviewTask{BaseRef: "origin/main"}, "diff")
 	if strings.Contains(without, "its own review rules") {
 		t.Errorf("rules block appeared without rules: %s", without)
+	}
+}
+
+func TestReviewPromptCarriesTheFocusOfAFollowUp(t *testing.T) {
+	got := reviewPrompt(spec.ReviewTask{BaseRef: "0123abc", Previous: "- the crumb tray leaks"}, "diff")
+	if !strings.Contains(got, "and any earlier Blocker or Critical findings") ||
+		!strings.Contains(got, "even in untouched code") ||
+		!strings.Contains(got, "up to commit 0123abc") || !strings.Contains(got, "- the crumb tray leaks") {
+		t.Errorf("the prompt does not carry the earlier report: %s", got)
 	}
 }

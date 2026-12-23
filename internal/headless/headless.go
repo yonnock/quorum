@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yungweng/quorum/internal/engine/spec"
 	"github.com/yungweng/quorum/internal/envexec"
 	"github.com/yungweng/quorum/internal/usagelimit"
 )
@@ -49,13 +50,13 @@ type CLI[E Envelope] struct {
 
 // Review runs one reviewer pass and writes its findings to outFile. Codex
 // ships a review subcommand that computes the diff itself; the headless CLIs
-// do not, so the diff against baseRef is computed here and handed over inline.
-func (c CLI[E]) Review(ctx context.Context, env envexec.Env, timeout time.Duration, baseRef, rules, outFile string, log io.Writer) error {
-	diff, err := reviewDiff(ctx, env, baseRef, log)
+// do not, so the diff against the task's base is computed here and handed over inline.
+func (c CLI[E]) Review(ctx context.Context, env envexec.Env, timeout time.Duration, task spec.ReviewTask, outFile string, log io.Writer) error {
+	diff, err := reviewDiff(ctx, env, task.BaseRef, log)
 	if err != nil {
 		return err
 	}
-	prompt := reviewPrompt(baseRef, diff, rules)
+	prompt := reviewPrompt(task, diff)
 	_, err = c.run(ctx, env, timeout, c.readOnly(), strings.NewReader(prompt), outFile, log)
 	return err
 }

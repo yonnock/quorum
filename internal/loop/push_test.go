@@ -141,6 +141,7 @@ func TestTouchesHookConfigCoversTheUsualHookFiles(t *testing.T) {
 		".pre-commit-config.yml",
 		".pre-commit-config.yaml",
 		RepoTestCmdPath,
+		RepoQuickCheckPath,
 		".husky/pre-push",
 		"tools/.githooks/pre-push",
 	} {

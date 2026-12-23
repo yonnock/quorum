@@ -20,7 +20,7 @@ func TestFailedRunRemovesItsPrivateTmpDir(t *testing.T) {
 
 	root := t.TempDir()
 	if err := writeRunTarget(filepath.Join(root, "target.json"), runTarget{
-		Schema: runTargetSchema, Repo: "acme/api",
+		Schema: runTargetSchema, BaseSHA: "base-sha", Repo: "acme/api",
 		Branch: "feature/crumb-tray", BaseBranch: "main", BranchOnly: true,
 	}); err != nil {
 		t.Fatal(err)

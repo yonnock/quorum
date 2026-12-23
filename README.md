@@ -141,9 +141,10 @@ commits. By default everything stays local (`LOOP_MODE=offline`): reviews check
 the unpushed worktree head, a per-repo test command guards each round (a
 tracked `.quorum/testcmd` in the repo, shared by the whole team and read from
 the base branch so a change cannot weaken its own gate; `--test-cmd` and the
-user-local `~/.config/quorum/testcmd/<owner>/<repo>` override it),
-and only the converged result is pushed - once - so the whole run triggers a
-single CI run instead of one per fix round. After that push quorum posts one
+user-local `~/.config/quorum/testcmd/<owner>/<repo>` override it). Later rounds
+review only the new fixes, and the whole change is reviewed once more before the
+run ends. Only the converged result is pushed - once - so the whole run triggers
+a single CI run instead of one per fix round. After that push quorum posts one
 consolidated fix-log comment plus the final review's comment, and if CI repairs
 moved the head, one more review checks the repaired result. `--online` (or
 `LOOP_MODE=online`) restores the old push-and-wait-for-CI-every-round loop.

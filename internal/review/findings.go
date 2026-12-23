@@ -352,3 +352,99 @@ func headings(text string) map[string]bool {
 	}
 	return out
 }
+
+// Merge the two verified reports before recording changes, counting or posting.
+func mergeVerifiedNotes(path, followUp string, meta promptMeta) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	author := meta.Author
+	if meta.BranchOnly {
+		author = ""
+	}
+	var findings Findings
+	merged := findings.MergeNonblocking(string(data), followUp, author, meta.BaseDriftNote)
+	if err := os.WriteFile(path, []byte(merged), 0o644); err != nil {
+		return err
+	}
+	return validateComment(path)
+}
+
+// MergeNonblocking keeps the whole review authoritative for blocking findings
+// while carrying over distinct Suggestions and Questions from the same head.
+func (f *Findings) MergeNonblocking(whole, followUp, author, driftNote string) string {
+	suggestions, questions := countSection(whole, "Suggestions"), countSection(whole, "Questions")
+	whole = updateNotes(whole, followUp, "Suggestions", true)
+	whole = updateNotes(whole, followUp, "Questions", true)
+	f.countFindings(whole)
+	if f.Suggestions != suggestions || f.Questions != questions {
+		summary := "Review of the whole change: " + f.Summary() + "."
+		if author != "" {
+			summary = "@" + author + ", review of the whole change: " + f.Summary() + "."
+		}
+		if driftNote != "" {
+			summary += "\n\n" + driftNote
+		}
+		whole = replaceSection(whole, "Summary", summary)
+	}
+	return whole
+}
+
+// WithoutDeliveredNotes omits notes already sent in this round from the
+// next fix prompt, without changing the report or its blocking sections.
+func WithoutDeliveredNotes(report, delivered string) string {
+	report = updateNotes(report, delivered, "Suggestions", false)
+	return updateNotes(report, delivered, "Questions", false)
+}
+
+func noteKey(item string) string {
+	return strings.Join(strings.Fields(item[1:]), " ")
+}
+
+func updateNotes(whole, followUp, heading string, merge bool) string {
+	extra, _ := sectionFindings(followUp, heading)
+	if len(extra) == 0 {
+		return whole
+	}
+	items, _ := sectionFindings(whole, heading)
+	seen := make(map[string]bool)
+	if merge {
+		items = append(items, extra...)
+	} else {
+		for _, item := range extra {
+			seen[noteKey(item)] = true
+		}
+	}
+	var merged []string
+	for _, item := range items {
+		key := noteKey(item)
+		if !seen[key] {
+			merged = append(merged, item)
+			seen[key] = true
+		}
+	}
+	if len(merged) == 0 {
+		merged = []string{"None."}
+	}
+	return replaceSection(whole, heading, strings.Join(merged, "\n"))
+}
+
+func replaceSection(whole, heading, body string) string {
+	lines := strings.Split(whole, "\n")
+	var out []string
+	inside, written := false, false
+	for _, line := range lines {
+		if m := headingRe.FindStringSubmatch(line); m != nil {
+			inside = strings.EqualFold(strings.TrimSpace(m[1]), heading)
+			if inside && !written {
+				out = append(out, line, "", body, "")
+				written = true
+			}
+		}
+		if !inside {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}

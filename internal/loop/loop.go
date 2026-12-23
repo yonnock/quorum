@@ -184,6 +184,11 @@ type Options struct {
 	// affected checks are run.
 	TestCmd    string
 	TestCmdSet bool // true when an explicit or user-local empty command disables fallback
+	// QuickCheck is a shell command that takes seconds and covers rules the
+	// test gate would otherwise report minutes later. The fix session runs it
+	// itself before it ends a step. QuickCheckSet works like TestCmdSet.
+	QuickCheck    string
+	QuickCheckSet bool
 	// ResolveConflicts keeps the branch current with origin/<base>. Clean
 	// updates use git directly; conflicts go through the fix session. Any
 	// update invalidates an older review of the branch head.
@@ -246,6 +251,7 @@ type Result struct {
 	Converged       bool
 	DisputeAccepted bool
 	DisputeText     string
+	DisputeHeadSHA  string // the reviewed commit the rebuttal concerns
 	// DisputeCommentURL is the linked rebuttal posted after an accepted dispute.
 	// DisputeCommentPosted distinguishes a successful post with no URL in gh's
 	// output from a failed post.
@@ -352,6 +358,10 @@ type run struct {
 	// A review runs in the background while the pipeline waits for CI: a review
 	// only needs the pushed head, not green checks.
 	review *bgReview
+	// coverage is what the finished reviews looked at, and wholeNext makes the
+	// next one cover the whole change instead of the latest commits.
+	coverage  coverage
+	wholeNext bool
 
 	roundLog        []RoundEntry
 	ciFixTotal      int
@@ -542,7 +552,7 @@ func (r *run) prepare() error {
 	// user-local per-repo file stay personal overrides.
 	testCmdNote := ""
 	if r.o.Offline && !r.o.TestCmdSet && r.o.TestCmd == "" {
-		cmd, err := resolveRepoTestCmd(r.ctx, r.p.Git, r.o.RepoRoot, pr.BaseRefName)
+		cmd, err := resolveRepoCmd(r.ctx, r.p.Git, r.o.RepoRoot, pr.BaseRefName, RepoTestCmdPath)
 		if err != nil {
 			return err
 		}
@@ -552,9 +562,18 @@ func (r *run) prepare() error {
 		}
 	}
 
+	if r.o.Offline && !r.o.QuickCheckSet && r.o.QuickCheck == "" {
+		cmd, err := resolveRepoCmd(r.ctx, r.p.Git, r.o.RepoRoot, pr.BaseRefName, RepoQuickCheckPath)
+		if err != nil {
+			return err
+		}
+		r.o.QuickCheck = cmd
+	}
+
 	r.prompt = promptTarget{number: pr.Number, branch: r.branch, branchOnly: tgt.BranchOnly, offline: r.o.Offline}
 	if r.o.Offline {
 		r.prompt.testCmd = r.o.TestCmd
+		r.prompt.quickCheck = r.o.QuickCheck
 	}
 	r.rules = standingRules(r.prompt, !r.o.Interactive, r.o.Rules)
 	if tgt.BranchOnly {
@@ -569,7 +588,7 @@ func (r *run) prepare() error {
 		Draft: pr.IsDraft, Local: r.o.Local,
 		Fix: r.fixModel, Bypass: r.o.Bypass,
 		Review:      spec.Model{Engine: r.o.Review.Engine, Name: reviewModel, Effort: reviewEffort},
-		Interactive: r.o.Interactive, Offline: r.o.Offline, TestCmd: r.o.TestCmd, TestCmdNote: testCmdNote,
+		Interactive: r.o.Interactive, Offline: r.o.Offline, TestCmd: r.o.TestCmd, TestCmdNote: testCmdNote, QuickCheck: r.o.QuickCheck,
 		MaxIter: r.o.MaxIter, MaxCIFixes: r.o.MaxCIFixes,
 		DivergenceScan: r.o.DivergenceScan,
 		FixTimeout:     r.o.FixTimeout, RunDir: r.root, HeadSHA: headSHA,
@@ -633,10 +652,17 @@ func (r *run) execute() (*Result, error) {
 		r.prog.Round = iteration
 		r.enter(PhaseReview)
 
+		fixTag := fmt.Sprintf("fix-round-%d", iteration)
+		var rebuttal, delivered string
+		var disputed review.Findings
 		findings, comment, err := r.finishReview(iteration)
+		if err == nil && findings.Blocking() == 0 && r.coverage.wholeReviewDue() {
+			findings, comment, err = r.reviewWhole(iteration)
+		}
 		if err != nil {
 			return res, err
 		}
+	reviewed:
 		res.LastFindings = findings
 
 		currentSHA, err := r.p.Git.RevParse(r.ctx, r.worktree, "HEAD")
@@ -664,6 +690,16 @@ func (r *run) execute() (*Result, error) {
 					return res, err
 				}
 				if settled {
+					if rebuttal != "" {
+						if r.headSHA != disputed.HeadSHA {
+							// Suggestion commits moved the published head. Keep the
+							// rebuttal locally, never post it against the new head.
+							res.DisputeHeadSHA, res.DisputeText = disputed.HeadSHA, rebuttal
+						} else if err := r.recordDispute(res, iteration, disputed, rebuttal); err != nil {
+							return res, err
+						}
+						res.DisputeAccepted = true
+					}
 					res.Converged = true
 					break
 				}
@@ -684,6 +720,7 @@ func (r *run) execute() (*Result, error) {
 				continue
 			}
 			res.Converged = true
+			res.DisputeAccepted = rebuttal != ""
 			if suggestionRoundDue(r.o, findings) {
 				if err := r.terminalSuggestions(res, iteration, findings, comment, currentSHA); err != nil {
 					return res, err
@@ -694,7 +731,11 @@ func (r *run) execute() (*Result, error) {
 
 		r.enter(PhaseFix)
 		preFixSHA := currentSHA
-		step, err := r.fixStep(fmt.Sprintf("fix-round-%d", iteration), fixRoundPrompt(r.prompt, comment))
+		fixComment := comment
+		if delivered != "" {
+			fixComment = review.WithoutDeliveredNotes(comment, delivered)
+		}
+		step, err := r.fixStep(fixTag, fixRoundPrompt(r.prompt, fixComment))
 		if err != nil {
 			return res, err
 		}
@@ -710,6 +751,26 @@ func (r *run) execute() (*Result, error) {
 				return res, err
 			}
 			if dispute.accepted {
+				if r.coverage.wholeReviewDue() {
+					// The rebuttal settles only the follow-up. Process any new
+					// findings on this same head without spending another round.
+					if r.o.DivergenceScan {
+						r.traceFix(iteration, preFixSHA, step.head, step.first)
+					}
+					disputed, rebuttal, delivered = findings, dispute.text, comment
+					if !r.o.Offline {
+						if err := r.recordDispute(res, iteration, disputed, rebuttal); err != nil {
+							return res, err
+						}
+					}
+					fixTag += "-whole"
+					r.enter(PhaseReview)
+					findings, comment, err = r.reviewWhole(iteration)
+					if err != nil {
+						return res, err
+					}
+					goto reviewed
+				}
 				converged, err := r.acceptDispute(res, iteration, findings, step, preFixSHA, dispute.text)
 				if err != nil {
 					return res, err
@@ -744,12 +805,16 @@ func (r *run) execute() (*Result, error) {
 
 		// The base may have moved during the round. Re-checking here, while no
 		// review is running, keeps the next review on an up-to-date head.
-		if _, err := r.ensureBaseCurrent(); err != nil {
+		updated, err := r.ensureBaseCurrent()
+		if err != nil {
 			return res, err
 		}
 		if r.o.Offline {
-			if err := r.ensureTestsGreen(); err != nil {
-				return res, err
+			// A base merge already ran this round's gate.
+			if !updated {
+				if err := r.ensureRoundTestsGreen(); err != nil {
+					return res, err
+				}
 			}
 			// Test repairs can move the local head after the first check above.
 			// Refresh the base before starting a review of those new commits.
@@ -842,17 +907,25 @@ func (r *run) acceptDispute(res *Result, round int, findings review.Findings, st
 	if baseUpdated {
 		return false, r.prepareReviewAfterBaseUpdate(round, "disputed")
 	}
-	commentURL, commentPosted, err := r.postDisputeComment(
-		round, findingsCommentURL(findings), dispute, findings.HeadSHA)
-	if err != nil {
+	if err := r.recordDispute(res, round, findings, dispute); err != nil {
 		return false, err
 	}
 	res.Converged = true
 	res.DisputeAccepted = true
+	return true, nil
+}
+
+func (r *run) recordDispute(res *Result, round int, findings review.Findings, dispute string) error {
+	commentURL, commentPosted, err := r.postDisputeComment(
+		round, findingsCommentURL(findings), dispute, findings.HeadSHA)
+	if err != nil {
+		return err
+	}
+	res.DisputeHeadSHA = findings.HeadSHA
 	res.DisputeText = dispute
 	res.DisputeCommentURL = commentURL
 	res.DisputeCommentPosted = commentPosted
-	return true, nil
+	return nil
 }
 
 // reviewNext starts the review of the next round, if the run has one left.

@@ -26,11 +26,13 @@ type Reviewer interface {
 
 // bgReview is a review running while the pipeline waits for CI.
 type bgReview struct {
-	round   int
-	resume  string // run directory this round reuses; empty for a fresh fan-out
-	started time.Time
-	cancel  context.CancelFunc
-	done    chan bgResult
+	round  int
+	resume string // run directory this round reuses; empty for a fresh fan-out
+	// followUp is true when the review only covers the commits since the last.
+	followUp bool
+	started  time.Time
+	cancel   context.CancelFunc
+	done     chan bgResult
 	// outcome is how the review ended, one of the SideReview values; unset
 	// while it runs. The CI wait reads it without taking the result off done.
 	outcome atomic.Value
@@ -65,6 +67,11 @@ func (r *run) startReviewWith(round int, resumeDir string) {
 
 	opts := r.reviewOptions()
 	opts.ResumeRun = resumeDir
+	opts.Previous = r.previousReview()
+	if r.wholeNext {
+		opts.FinalHead, opts.FollowUpReport = r.coverage.head, r.coverage.report
+	}
+	br.followUp = opts.Previous != nil
 	go func() {
 		res, err := r.p.Review.Run(ctx, opts)
 		switch {
@@ -136,6 +143,12 @@ func (r *run) finishReview(round int) (review.Findings, string, error) {
 	}
 	br := r.review
 	label := fmt.Sprintf("Review round %d", round)
+	switch {
+	case br.followUp:
+		label += " (latest fixes)"
+	case r.coverage.head != "":
+		label += " (whole change)"
+	}
 	r.rep.StepStart(label, r.reviewModel)
 
 	out := r.waitReview(br, label)
@@ -147,12 +160,14 @@ func (r *run) finishReview(round int) (review.Findings, string, error) {
 			// agent's fallback for a stale cross-poll resume.
 			r.rep.Info(fmt.Sprintf("resume of %s failed (%v); retrying once with a fresh reviewer fan-out", br.resume, out.err))
 			r.startReviewWith(round, "")
-			out = r.waitReview(r.review, fmt.Sprintf("Review round %d (fresh)", round))
+			br = r.review
+			out = r.waitReview(br, fmt.Sprintf("Review round %d (fresh)", round))
 			r.review = nil
 		} else if resumeDir, ok := resumableRunDir(out.err); ok {
 			r.rep.Info(fmt.Sprintf("review round %d failed (%v); retrying once with its completed reviewer output", round, out.err))
 			r.startReviewWith(round, resumeDir)
-			out = r.waitReview(r.review, fmt.Sprintf("Review round %d (resumed)", round))
+			br = r.review
+			out = r.waitReview(br, fmt.Sprintf("Review round %d (resumed)", round))
 			r.review = nil
 		}
 		if out.err != nil {
@@ -160,6 +175,8 @@ func (r *run) finishReview(round int) (review.Findings, string, error) {
 		}
 	}
 
+	r.coverage.record(out.res.Findings, out.res.CommentBody, br.followUp && !out.res.ScopeExpanded)
+	r.wholeNext = false
 	return out.res.Findings, out.res.CommentBody, nil
 }
 
@@ -324,14 +341,14 @@ func (r *run) waitCIGreen(refreshBase bool) error {
 // waiting on such a head ends with required checks that never report. No
 // review runs at this point: the fix discarded it.
 func (r *run) refreshBaseAfterCIFix() error {
-	updated, err := r.ensureBaseCurrent()
+	updated, err := r.updateBase(false)
 	if err != nil || !updated || !r.o.Offline {
 		return err
 	}
 	// An offline base update stays local until the run converges. This wait
 	// is for the pushed head, though, so the merge has to reach the remote
 	// now, and with it whatever the update queued for the pull request. The
-	// update already passed the local gate, see publishBaseUpdate.
+	// update already passed the local gate, see updateBase.
 	if err := r.pushBranchWithFixes(); err != nil {
 		return err
 	}

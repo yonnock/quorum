@@ -12,7 +12,7 @@ import (
 	"github.com/yungweng/quorum/internal/target"
 )
 
-const runTargetSchema = 2
+const runTargetSchema = 4
 
 // runTarget preserves the target contract that produced a run's reviewer
 // outputs. A resume must aggregate and publish under that same contract.
@@ -22,12 +22,16 @@ type runTarget struct {
 	Number     int        `json:"number,omitempty"`
 	Branch     string     `json:"branch"`
 	BaseBranch string     `json:"base_branch"`
+	BaseSHA    string     `json:"base_sha"`
 	BranchOnly bool       `json:"branch_only"`
 	PR         *gh.FullPR `json:"pr,omitempty"`
 	// LocalHead pins the exact unpushed commit a local-head run reviewed. A
 	// resume must review that same commit again rather than re-resolving the
 	// branch from origin, which never had it.
-	LocalHead string `json:"local_head,omitempty"`
+	LocalHead      string    `json:"local_head,omitempty"`
+	Previous       *Previous `json:"previous,omitempty"`
+	FinalHead      string    `json:"final_head,omitempty"`
+	FollowUpReport string    `json:"follow_up_report,omitempty"`
 }
 
 func (r *Runner) resolveRunTarget(ctx context.Context, o *Options) (target.Target, runPaths, error) {
@@ -103,14 +107,18 @@ func (r *Runner) resolveRunTarget(ctx context.Context, o *Options) (target.Targe
 	return tgt, run, nil
 }
 
-func newRunTarget(o Options, tgt target.Target, baseBranch string) runTarget {
+func newRunTarget(o Options, tgt target.Target, baseBranch, baseSHA string) runTarget {
 	meta := runTarget{
-		Schema:     runTargetSchema,
-		Repo:       o.Repo,
-		Number:     tgt.PR.Number,
-		Branch:     tgt.PR.HeadRefName,
-		BaseBranch: baseBranch,
-		BranchOnly: tgt.BranchOnly,
+		Schema:         runTargetSchema,
+		Previous:       o.Previous,
+		FinalHead:      o.FinalHead,
+		FollowUpReport: o.FollowUpReport,
+		BaseSHA:        baseSHA,
+		Repo:           o.Repo,
+		Number:         tgt.PR.Number,
+		Branch:         tgt.PR.HeadRefName,
+		BaseBranch:     baseBranch,
+		BranchOnly:     tgt.BranchOnly,
 	}
 	if !tgt.BranchOnly {
 		pr := tgt.PR
@@ -125,6 +133,11 @@ func newRunTarget(o Options, tgt target.Target, baseBranch string) runTarget {
 func applyRunTarget(o *Options, meta runTarget) error {
 	if err := meta.validate(); err != nil {
 		return err
+	}
+	// A whole review cannot reuse a follow-up panel, or vice versa.
+	if o.FinalHead != meta.FinalHead || o.FollowUpReport != meta.FollowUpReport ||
+		(o.Previous == nil) != (meta.Previous == nil) || (o.Previous != nil && *o.Previous != *meta.Previous) {
+		return fmt.Errorf("resume run used a different review scope")
 	}
 	if o.Repo != meta.Repo {
 		return fmt.Errorf("resume run belongs to %s, not %s", meta.Repo, o.Repo)
@@ -147,6 +160,7 @@ func applyRunTarget(o *Options, meta runTarget) error {
 	} else if o.LocalHead {
 		return fmt.Errorf("resume run did not review a local head")
 	}
+	o.resumeBase = meta.BaseSHA
 	o.Number = meta.Number
 	o.Branch = meta.Branch
 	o.BaseBranch = meta.BaseBranch
@@ -161,7 +175,7 @@ func (m runTarget) validate() error {
 	if m.Schema != runTargetSchema {
 		return fmt.Errorf("resume target metadata has schema %d, want %d", m.Schema, runTargetSchema)
 	}
-	if m.Repo == "" || m.Branch == "" || m.BaseBranch == "" {
+	if m.Repo == "" || m.Branch == "" || m.BaseBranch == "" || m.BaseSHA == "" {
 		return fmt.Errorf("resume target metadata is incomplete")
 	}
 	if m.BranchOnly == (m.Number > 0) {

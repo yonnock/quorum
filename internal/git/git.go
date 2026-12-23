@@ -387,6 +387,11 @@ func (g G) IsAncestor(ctx context.Context, dir, ancestor, descendant string) (bo
 	return false, fmt.Errorf("git merge-base --is-ancestor: %v", err)
 }
 
+// MergeBase returns the best common ancestor of a and b.
+func (g G) MergeBase(ctx context.Context, dir, a, b string) (string, error) {
+	return g.run(ctx, dir, "merge-base", a, b)
+}
+
 func (g G) HasLocalBranch(ctx context.Context, dir, branch string) bool {
 	_, err := g.run(ctx, dir, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	return err == nil

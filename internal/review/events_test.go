@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yungweng/quorum/internal/engine"
+	"github.com/yungweng/quorum/internal/engine/spec"
 	"github.com/yungweng/quorum/internal/envexec"
 )
 
@@ -68,7 +69,7 @@ type reviewByIndex struct {
 	fail string
 }
 
-func (e reviewByIndex) Review(_ context.Context, _ envexec.Env, _ time.Duration, _, _, outFile string, _ io.Writer) error {
+func (e reviewByIndex) Review(_ context.Context, _ envexec.Env, _ time.Duration, _ spec.ReviewTask, outFile string, _ io.Writer) error {
 	if filepath.Base(outFile) == e.fail {
 		return errors.New("boom")
 	}

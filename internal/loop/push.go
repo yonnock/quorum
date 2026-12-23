@@ -73,6 +73,7 @@ var hookConfigFiles = map[string]bool{
 	".pre-commit-config.yml":  true,
 	".pre-commit-config.yaml": true,
 	RepoTestCmdPath:           true,
+	RepoQuickCheckPath:        true,
 }
 
 // hookConfigDirs are the hook directories with the same rule.

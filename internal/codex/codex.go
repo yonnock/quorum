@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yungweng/quorum/internal/engine/spec"
 	"github.com/yungweng/quorum/internal/envexec"
 	"github.com/yungweng/quorum/internal/usagelimit"
 )
@@ -126,35 +127,42 @@ func (o Options) run(ctx context.Context, env envexec.Env, timeout time.Duration
 	return &usagelimit.Error{ResetAt: usagelimit.ParseResetAt(line), Line: line}
 }
 
-// Review runs `codex exec review` against baseRef and writes the reviewer's
+// Review runs `codex exec review` against the task's base and writes the reviewer's
 // findings to outFile. --ephemeral keeps the run out of the session history:
 // reviewers are throwaway and nothing ever resumes them.
-func (o Options) Review(ctx context.Context, env envexec.Env, timeout time.Duration, baseRef, rules, outFile string, log io.Writer) error {
-	return o.run(ctx, env, timeout, o.reviewArgs(baseRef, rules, outFile), nil, log)
+func (o Options) Review(ctx context.Context, env envexec.Env, timeout time.Duration, task spec.ReviewTask, outFile string, log io.Writer) error {
+	return o.run(ctx, env, timeout, o.reviewArgs(task, outFile), nil, log)
 }
 
-// reviewArgs builds the argument list for one reviewer pass. Without rules it
-// is the plain `--base` review. With rules it cannot be: codex rejects --base
+// reviewArgs builds the argument list for one reviewer pass. Without rules
+// and focus it is the plain `--base` review. With either it cannot be: codex rejects --base
 // next to the positional custom-instructions argument, so the prompt itself
 // has to carry the diff task codex would otherwise derive from --base. The
 // built-in review rubric stays the session's system prompt either way; only
 // the task prompt is replaced.
-func (o Options) reviewArgs(baseRef, rules, outFile string) []string {
+func (o Options) reviewArgs(task spec.ReviewTask, outFile string) []string {
 	args := append([]string{"exec", "review"}, o.reviewFlags()...)
-	if rules == "" {
-		return append(args, "--base", baseRef, "--ephemeral", "-o", outFile)
+	if task.Rules == "" && task.Previous == "" {
+		return append(args, "--base", task.BaseRef, "--ephemeral", "-o", outFile)
 	}
-	return append(args, "--ephemeral", "-o", outFile, reviewInstructions(baseRef, rules))
+	return append(args, "--ephemeral", "-o", outFile, reviewInstructions(task))
 }
 
 // reviewInstructions mirrors the task prompt codex builds for --base, with the
-// repository's own rules appended as additional review criteria.
-func reviewInstructions(baseRef, rules string) string {
-	return fmt.Sprintf(`Review the code changes against the base '%s'. Start by finding the merge base (git merge-base HEAD %s), then run git diff against that SHA to inspect the changes. Perform the full general review and provide prioritized, actionable findings.
+// focus of a follow-up review and the repository's own rules appended.
+func reviewInstructions(task spec.ReviewTask) string {
+	text := fmt.Sprintf(`Review the code changes against the base '%s'. Start by finding the merge base (git merge-base HEAD %s), then run git diff against that SHA to inspect the changes. Perform the full general review and provide prioritized, actionable findings.`, task.BaseRef, task.BaseRef)
+	if focus := task.Focus(); focus != "" {
+		text += "\n\n" + focus
+	}
+	if task.Rules != "" {
+		text += fmt.Sprintf(`
 
 In addition, this repository defines its own review rules below. A violation of one of these rules is a real finding at the severity the rule states, even where a general review would not report it:
 
-%s`, baseRef, baseRef, rules)
+%s`, task.Rules)
+	}
+	return text
 }
 
 // Prompt runs a read-only, ephemeral pass: prompt as the argument and the

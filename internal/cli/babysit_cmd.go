@@ -176,6 +176,11 @@ func (a *app) babysit(argv []string, detached bool) int {
 			return a.die("reading the test command for %s: %v", o.Repo, err)
 		}
 	}
+	if o.Offline {
+		if o.QuickCheck, o.QuickCheckSet, err = config.RepoQuickCheck(a.p.QuickDir, o.Repo); err != nil {
+			return a.die("reading the quick check for %s: %v", o.Repo, err)
+		}
+	}
 
 	if args.boolean("detach") && !detached {
 		if o.Interactive {
@@ -379,6 +384,13 @@ after every fix round. The test command is resolved in this order: --test-cmd,
 the user-local ~/.config/quorum/testcmd/<owner>/<repo>, then the repository's
 own .quorum/testcmd. The repo file is read from the base branch, never from
 the change under review, so a change cannot weaken or hijack its own gate.
+Exit code 75 means that every check passed but the base moved meanwhile: no fix
+session starts, and only the gate before the push is run again. A quick check
+in ~/.config/quorum/quickcheck/<owner>/<repo> or .quorum/quickcheck is run by
+the fix session itself before it ends a step.
+
+The first round reviews the whole change, later rounds the commits since the
+last review. Once those are clean, the whole change is reviewed once more.
 
 Draft PRs are refused unless you pass --draft or set BABYSIT_DRAFTS=1. Before
 the first review and before reporting ready, quorum fetches the base and merges
@@ -574,6 +586,9 @@ func (l *loopTermReporter) Header(h loop.Header) {
 			}
 		}
 		o.Row("test gate", gate)
+		if h.QuickCheck != "" {
+			o.Row("quick check", h.QuickCheck+o.Dim("  the fix session runs it"))
+		}
 	} else {
 		o.Row("loop", "online"+o.Dim("  push and wait for CI every round"))
 	}
@@ -808,12 +823,18 @@ func (l *loopTermReporter) summary(res *loop.Result, runErr error, merge automer
 	// The rebuttal is on GitHub when it could be posted; only an unposted one
 	// is worth repeating here, since the terminal is then its only copy.
 	unposted := false
-	if res.Converged && res.DisputeAccepted && !res.BranchOnly {
+	if res.Converged && res.DisputeAccepted {
+		if res.DisputeHeadSHA != "" {
+			o.Row("disputed at", res.DisputeHeadSHA)
+		}
 		switch {
 		case res.DisputeCommentURL != "":
 			o.Row("rebuttal", o.Link(o.Blue(res.DisputeCommentURL), res.DisputeCommentURL))
 		case res.DisputeCommentPosted:
 			o.Row("rebuttal", o.Green("posted"))
+		case res.BranchOnly || (res.DisputeHeadSHA != "" && (res.SuggestionCommits || res.DisputeHeadSHA != res.LastFindings.HeadSHA)):
+			o.Row("rebuttal", "local only")
+			unposted = true
 		default:
 			o.Row("rebuttal", o.Yellow("could not be posted"))
 			unposted = true
@@ -824,15 +845,24 @@ func (l *loopTermReporter) summary(res *loop.Result, runErr error, merge automer
 	}
 	o.Rule()
 
+	accepted := ""
+	if res.DisputeAccepted {
+		accepted = " · Einwände akzeptiert"
+	}
 	switch {
 	case mergeErr != nil:
 		l.Notify("Auto-merge failed", fmt.Sprintf("%s ist sauber, konnte aber nicht gemerged werden", babysitTargetLabel(res)))
+	case res.Converged && merge.Status == automerge.Merged:
+		l.Notify("Merged", babysitTargetLabel(res)+" wurde zusammengeführt"+accepted)
+	case res.Converged && merge.Status == automerge.Queued:
+		l.Notify("Queued", babysitTargetLabel(res)+" ist in der Merge-Queue"+queuePosition(merge)+accepted)
+	case res.Converged && (merge.Status == automerge.ApprovalRequired || l.readySent):
+		// The action notification already describes the next step.
+		return
 	case res.Converged && res.DisputeAccepted:
 		l.Notify("Fertig", fmt.Sprintf("%s fertig; Disputes akzeptiert, bereit fuer den manuellen Test", babysitTargetLabel(res)))
 	case res.Converged:
-		if merge.Status != automerge.ApprovalRequired && !l.readySent {
-			l.Notify("Fertig", fmt.Sprintf("%s ist bereit fuer den manuellen Test", babysitTargetLabel(res)))
-		}
+		l.Notify("Fertig", fmt.Sprintf("%s ist bereit fuer den manuellen Test", babysitTargetLabel(res)))
 	case res.Divergence != nil && res.Divergence.Verdict == loop.DivergenceDiverged:
 		l.Notify("Diverged", fmt.Sprintf("%s braucht eine manuelle Designentscheidung", babysitTargetLabel(res)))
 	}
@@ -852,6 +882,9 @@ func (l *loopTermReporter) verdict(res *loop.Result, runErr error, merge automer
 		clean = "CI green · " + clean
 	}
 	ok := func(word, detail string) (string, string, string) {
+		if res.DisputeAccepted {
+			detail += " · disputed findings accepted"
+		}
 		return o.Green(o.SymOK()), o.Green(word), detail
 	}
 	bad := func(word, detail string) (string, string, string) {
@@ -860,8 +893,6 @@ func (l *loopTermReporter) verdict(res *loop.Result, runErr error, merge automer
 	switch {
 	case mergeErr != nil:
 		return bad("FAILED", mergeErr.Error())
-	case res.Converged && res.DisputeAccepted:
-		return ok("READY", clean+" · disputed findings accepted")
 	case res.Converged && merge.Status == automerge.Merged:
 		return ok("MERGED", clean)
 	case res.Converged && merge.Status == automerge.Queued:

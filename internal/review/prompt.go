@@ -52,6 +52,7 @@ Important execution rules:
 	fmt.Fprintf(&b, "Base SHA reviewed: %s\n", m.BaseSHA)
 	fmt.Fprintf(&b, "Head SHA: %s\n", m.HeadSHA)
 	fmt.Fprintf(&b, "Base drift note: %s\n\n", drift)
+	b.WriteString(sinceBlock(m.Since))
 	b.WriteString(rulesBlock(m.Rules))
 	if m.BranchOnly {
 		fmt.Fprint(&b, `Rules:
@@ -123,7 +124,7 @@ Output rules:
 - List every final finding as a top-level bullet beginning with "- ". If a section has no findings, write "None." as its only content.
 - Rewrite the summary so it describes only the final findings. Do not discuss discarded claims or the verification process.
 - Preserve a concise opening suitable for the candidate's target. Do not mention reviewers, verification, Codex, or automation.
-- Do not use the network, post comments, or run gh, curl, or xh.`, target.String(), rulesBlock(m.Rules))
+- Do not use the network, post comments, or run gh, curl, or xh.`, target.String(), sinceBlock(m.Since)+rulesBlock(m.Rules))
 }
 
 // rulesBlock frames the repository's own review rules for the aggregator and
@@ -145,6 +146,18 @@ A finding that reports a violation of one of these rules is a real, in-scope fin
 `, rules)
 }
 
+// sinceBlock tells the aggregator and verifier that the reviewers only looked
+// at the commits since an earlier review. The summary says so as well: a clean
+// report must not claim more than was looked at.
+func sinceBlock(since string) string {
+	if since == "" {
+		return ""
+	}
+	return fmt.Sprintf(`This is a follow-up review. An earlier review covered the change up to commit %s; the reviewers were asked about the commits since then and about whether they resolve the earlier findings. An earlier finding that is still open is in scope. State in the summary that this review covers the commits since that one.
+
+`, since)
+}
+
 // promptMeta is what the aggregator and verifier prompts need to know about the
 // run.
 type promptMeta struct {
@@ -159,4 +172,6 @@ type promptMeta struct {
 	BaseDriftNote string
 	// Rules is the repository's user-local review rules, or empty.
 	Rules string
+	// Since is the head an earlier review covered; empty for a full review.
+	Since string
 }

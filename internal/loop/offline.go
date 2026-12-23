@@ -56,7 +56,7 @@ func (r *run) finalizeOffline(res *Result, round int, findings review.Findings, 
 				return false, nil
 			}
 		}
-		baseUpdated, err := r.ensureBaseCurrent()
+		baseUpdated, err := r.updateBase(!terminalSuggestion)
 		if err != nil {
 			return false, err
 		}
@@ -118,7 +118,7 @@ func (r *run) finalizeOffline(res *Result, round int, findings review.Findings, 
 				}
 				findings, round = res.LastFindings, round+1
 			}
-			baseUpdated, err := r.ensureBaseCurrent()
+			baseUpdated, err := r.updateBase(!terminalSuggestion)
 			if err != nil {
 				return false, err
 			}
