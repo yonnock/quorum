@@ -652,3 +652,40 @@ func TestBabysitAutoMergeFlagTurnsTheSwitchOnForOneRun(t *testing.T) {
 		})
 	}
 }
+
+func TestSummaryKeepsMergeOutcomeAfterRebuttal(t *testing.T) {
+	for _, tc := range []struct{ status, verdict, notice string }{
+		{automerge.Merged, "MERGED", "quorum: Merged"},
+		{automerge.Queued, "QUEUED", "quorum: Queued"},
+		{automerge.ApprovalRequired, "auto-merge needs approval", ""},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			var out bytes.Buffer
+			w := plainWriter(&out)
+			w.Color = true
+			rep := &loopTermReporter{out: w, status: w.Status(), notify: true}
+			res := loop.Result{PR: gh.FullPR{Number: 42}, Converged: true, DisputeAccepted: true, DisputeCommentPosted: true}
+			rep.summary(&res, nil, automerge.Result{Status: tc.status}, nil)
+			got := out.String()
+			if !strings.Contains(got, tc.verdict) || !strings.Contains(got, "disputed findings accepted") || !strings.Contains(got, "rebuttal") {
+				t.Fatalf("wrong summary: %q", got)
+			}
+			if strings.Contains(got, "manuellen Test") || (tc.notice != "" && (!strings.Contains(got, tc.notice) || !strings.Contains(got, "Einwände akzeptiert"))) || (tc.notice == "" && strings.Contains(got, "777;notify;")) {
+				t.Fatalf("wrong notification: %q", got)
+			}
+		})
+	}
+}
+
+func TestSummaryIdentifiesLocalRebuttalAfterSuggestionCommits(t *testing.T) {
+	var out bytes.Buffer
+	w := plainWriter(&out)
+	rep := &loopTermReporter{out: w, status: w.Status()}
+	res := loop.Result{PR: gh.FullPR{Number: 42}, Converged: true, DisputeAccepted: true, DisputeHeadSHA: "original-head",
+		DisputeText: "DISPUTED FINDINGS:\n1. Already checked.", SuggestionCommits: true}
+	rep.summary(&res, nil, automerge.Result{}, nil)
+	got := out.String()
+	if !strings.Contains(got, "original-head") || !strings.Contains(got, "Already checked.") || !strings.Contains(got, "local only") {
+		t.Fatalf("missing local rebuttal: %s", got)
+	}
+}

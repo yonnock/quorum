@@ -356,27 +356,48 @@ func headings(text string) map[string]bool {
 // MergeNonblocking keeps the whole review authoritative for blocking findings
 // while carrying over distinct Suggestions and Questions from the same head.
 func (f *Findings) MergeNonblocking(whole, followUp string) string {
-	whole = mergeSection(whole, followUp, "Suggestions")
-	whole = mergeSection(whole, followUp, "Questions")
+	whole = updateNotes(whole, followUp, "Suggestions", true)
+	whole = updateNotes(whole, followUp, "Questions", true)
 	f.Suggestions = countSection(whole, "Suggestions")
 	f.Questions = countSection(whole, "Questions")
 	return whole
 }
 
-func mergeSection(whole, followUp, heading string) string {
+// WithoutDeliveredNotes omits notes already sent in this round from the
+// next fix prompt, without changing the report or its blocking sections.
+func WithoutDeliveredNotes(report, delivered string) string {
+	report = updateNotes(report, delivered, "Suggestions", false)
+	return updateNotes(report, delivered, "Questions", false)
+}
+
+func noteKey(item string) string {
+	return strings.Join(strings.Fields(item[1:]), " ")
+}
+
+func updateNotes(whole, followUp, heading string, merge bool) string {
 	extra, _ := sectionFindings(followUp, heading)
 	if len(extra) == 0 {
 		return whole
 	}
 	items, _ := sectionFindings(whole, heading)
 	seen := make(map[string]bool)
+	if merge {
+		items = append(items, extra...)
+	} else {
+		for _, item := range extra {
+			seen[noteKey(item)] = true
+		}
+	}
 	var merged []string
-	for _, item := range append(items, extra...) {
-		key := strings.Join(strings.Fields(item[1:]), " ")
+	for _, item := range items {
+		key := noteKey(item)
 		if !seen[key] {
 			merged = append(merged, item)
 			seen[key] = true
 		}
+	}
+	if len(merged) == 0 {
+		merged = []string{"None."}
 	}
 	lines := strings.Split(whole, "\n")
 	var out []string

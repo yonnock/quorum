@@ -16,8 +16,9 @@ import (
 // scriptedFixer plays one fix-session step per call: steps[i] runs for the
 // i-th Exec or Resume and returns the final message the pipeline reads back.
 type scriptedFixer struct {
-	steps []func() string
-	calls int
+	steps      []func() string
+	calls      int
+	lastPrompt string
 }
 
 func (f *scriptedFixer) step(outFile string) error {
@@ -33,7 +34,8 @@ func (f *scriptedFixer) Exec(_ context.Context, _ envexec.Env, _ time.Duration, 
 	return "fake-session", f.step(outFile)
 }
 
-func (f *scriptedFixer) Resume(_ context.Context, _ envexec.Env, _ time.Duration, _ string, _, outFile string, _ io.Writer) error {
+func (f *scriptedFixer) Resume(_ context.Context, _ envexec.Env, _ time.Duration, _ string, prompt, outFile string, _ io.Writer) error {
+	f.lastPrompt = prompt
 	return f.step(outFile)
 }
 

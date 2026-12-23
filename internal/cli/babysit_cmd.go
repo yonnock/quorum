@@ -823,12 +823,18 @@ func (l *loopTermReporter) summary(res *loop.Result, runErr error, merge automer
 	// The rebuttal is on GitHub when it could be posted; only an unposted one
 	// is worth repeating here, since the terminal is then its only copy.
 	unposted := false
-	if res.Converged && res.DisputeAccepted && !res.BranchOnly {
+	if res.Converged && res.DisputeAccepted {
+		if res.DisputeHeadSHA != "" {
+			o.Row("disputed at", res.DisputeHeadSHA)
+		}
 		switch {
 		case res.DisputeCommentURL != "":
 			o.Row("rebuttal", o.Link(o.Blue(res.DisputeCommentURL), res.DisputeCommentURL))
 		case res.DisputeCommentPosted:
 			o.Row("rebuttal", o.Green("posted"))
+		case res.BranchOnly || (res.DisputeHeadSHA != "" && (res.SuggestionCommits || res.DisputeHeadSHA != res.LastFindings.HeadSHA)):
+			o.Row("rebuttal", "local only")
+			unposted = true
 		default:
 			o.Row("rebuttal", o.Yellow("could not be posted"))
 			unposted = true
@@ -839,15 +845,24 @@ func (l *loopTermReporter) summary(res *loop.Result, runErr error, merge automer
 	}
 	o.Rule()
 
+	accepted := ""
+	if res.DisputeAccepted {
+		accepted = " · Einwände akzeptiert"
+	}
 	switch {
 	case mergeErr != nil:
 		l.Notify("Auto-merge failed", fmt.Sprintf("%s ist sauber, konnte aber nicht gemerged werden", babysitTargetLabel(res)))
+	case res.Converged && merge.Status == automerge.Merged:
+		l.Notify("Merged", babysitTargetLabel(res)+" wurde zusammengeführt"+accepted)
+	case res.Converged && merge.Status == automerge.Queued:
+		l.Notify("Queued", babysitTargetLabel(res)+" ist in der Merge-Queue"+queuePosition(merge)+accepted)
+	case res.Converged && (merge.Status == automerge.ApprovalRequired || l.readySent):
+		// The action notification already describes the next step.
+		return
 	case res.Converged && res.DisputeAccepted:
 		l.Notify("Fertig", fmt.Sprintf("%s fertig; Disputes akzeptiert, bereit fuer den manuellen Test", babysitTargetLabel(res)))
 	case res.Converged:
-		if merge.Status != automerge.ApprovalRequired && !l.readySent {
-			l.Notify("Fertig", fmt.Sprintf("%s ist bereit fuer den manuellen Test", babysitTargetLabel(res)))
-		}
+		l.Notify("Fertig", fmt.Sprintf("%s ist bereit fuer den manuellen Test", babysitTargetLabel(res)))
 	case res.Divergence != nil && res.Divergence.Verdict == loop.DivergenceDiverged:
 		l.Notify("Diverged", fmt.Sprintf("%s braucht eine manuelle Designentscheidung", babysitTargetLabel(res)))
 	}
@@ -867,6 +882,9 @@ func (l *loopTermReporter) verdict(res *loop.Result, runErr error, merge automer
 		clean = "CI green · " + clean
 	}
 	ok := func(word, detail string) (string, string, string) {
+		if res.DisputeAccepted {
+			detail += " · disputed findings accepted"
+		}
 		return o.Green(o.SymOK()), o.Green(word), detail
 	}
 	bad := func(word, detail string) (string, string, string) {
@@ -875,8 +893,6 @@ func (l *loopTermReporter) verdict(res *loop.Result, runErr error, merge automer
 	switch {
 	case mergeErr != nil:
 		return bad("FAILED", mergeErr.Error())
-	case res.Converged && res.DisputeAccepted:
-		return ok("READY", clean+" · disputed findings accepted")
 	case res.Converged && merge.Status == automerge.Merged:
 		return ok("MERGED", clean)
 	case res.Converged && merge.Status == automerge.Queued:

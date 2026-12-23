@@ -189,13 +189,14 @@ func TestStandingRulesHandTheQuickCheckToTheSession(t *testing.T) {
 }
 
 func TestAcceptedFollowUpRebuttalGetsWholeReviewInLastRound(t *testing.T) {
-	t.Run("online", func(t *testing.T) { checkFollowUpRebuttal(t, false, 0, nil) })
-	t.Run("offline", func(t *testing.T) { checkFollowUpRebuttal(t, true, 0, nil) })
-	t.Run("new finding", func(t *testing.T) { checkFollowUpRebuttal(t, true, 1, nil) })
-	t.Run("review error", func(t *testing.T) { checkFollowUpRebuttal(t, true, 0, review.ErrHeadDrifted) })
+	t.Run("online", func(t *testing.T) { checkFollowUpRebuttal(t, Options{}, 0, nil) })
+	t.Run("offline", func(t *testing.T) { checkFollowUpRebuttal(t, Options{Offline: true}, 0, nil) })
+	t.Run("offline suggestions", func(t *testing.T) { checkFollowUpRebuttal(t, Options{Offline: true, FixSuggestions: true}, 0, nil) })
+	t.Run("new finding", func(t *testing.T) { checkFollowUpRebuttal(t, Options{Offline: true}, 1, nil) })
+	t.Run("review error", func(t *testing.T) { checkFollowUpRebuttal(t, Options{Offline: true}, 0, review.ErrHeadDrifted) })
 }
 
-func checkFollowUpRebuttal(t *testing.T, offline bool, wholeCritical int, wholeErr error) {
+func checkFollowUpRebuttal(t *testing.T, opts Options, wholeCritical int, wholeErr error) {
 	f := newBaseUpdateRepo(t)
 	const dispute = "DISPUTED FINDINGS:\n1. The check already exists."
 	fixer := &scriptedFixer{steps: []func() string{
@@ -219,17 +220,25 @@ func checkFollowUpRebuttal(t *testing.T, offline bool, wholeCritical int, wholeE
 		scopes, heads = append(scopes, since), append(heads, o.HeadSHA)
 		findings := review.Findings{HeadSHA: o.HeadSHA, Critical: 1}
 		comment := "## Critical\n- Check missing."
+		if len(heads) == 2 {
+			comment += "\n## Suggestions\n- Earlier suggestion\n## Questions\n- Earlier question?"
+			findings.Suggestions, findings.Questions = 1, 1
+		}
+		if len(heads) == 3 && wholeCritical > 0 {
+			comment += "\n## Suggestions\n* Earlier suggestion\n- New suggestion\n## Questions\nNone."
+			findings.Suggestions = 2
+		}
 		if len(heads) == 3 && wholeErr != nil {
 			return nil, wholeErr
 		}
 		if len(heads) == 3 && wholeCritical == 0 {
 			findings.Critical = 0
-			comment = "## Critical\nNone."
+			comment = "## Critical\nNone.\n## Suggestions\nNone.\n## Questions\nNone."
 		}
 		return &review.Result{Findings: findings, CommentBody: comment}, nil
 	})
 	r := f.run(reviewer, 2)
-	r.o.Offline = offline
+	r.o.Offline, r.o.FixSuggestions = opts.Offline, opts.FixSuggestions
 	r.o.DivergenceScan = wholeCritical == 0
 	r.fixer, r.msgDir = fixer, t.TempDir()
 	res, err := r.execute()
@@ -244,7 +253,16 @@ func checkFollowUpRebuttal(t *testing.T, offline bool, wholeCritical int, wholeE
 		if !errors.Is(err, ErrNotConverged) || res.Converged || res.DisputeAccepted || fixer.calls != 4 {
 			t.Fatalf("new finding ignored: %+v, %v", res, err)
 		}
+		if strings.Contains(fixer.lastPrompt, "Earlier") || !strings.Contains(fixer.lastPrompt, "New suggestion") || !strings.Contains(fixer.lastPrompt, "Check missing.") || !strings.Contains(fixer.lastPrompt, "## Questions\n\nNone.") {
+			t.Fatalf("second prompt repeated or lost findings: %s", fixer.lastPrompt)
+		}
+		if res.LastFindings.Suggestions != 2 || res.LastFindings.Questions != 1 {
+			t.Fatalf("report lost earlier notes: %+v", res.LastFindings)
+		}
 		return
+	}
+	if opts.FixSuggestions && (!res.SuggestionCommits || r.headSHA == heads[1] || res.DisputeHeadSHA != heads[1] || res.DisputeCommentPosted) {
+		t.Fatalf("rebuttal did not stay on the original head: %+v", res)
 	}
 	if err != nil || !res.Converged || !res.DisputeAccepted || !strings.Contains(res.DisputeText, "already exists") || res.LastFindings.Blocking() != 0 {
 		t.Fatalf("result = %+v, %v", res, err)

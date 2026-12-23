@@ -251,6 +251,7 @@ type Result struct {
 	Converged       bool
 	DisputeAccepted bool
 	DisputeText     string
+	DisputeHeadSHA  string // the reviewed commit the rebuttal concerns
 	// DisputeCommentURL is the linked rebuttal posted after an accepted dispute.
 	// DisputeCommentPosted distinguishes a successful post with no URL in gh's
 	// output from a failed post.
@@ -652,7 +653,7 @@ func (r *run) execute() (*Result, error) {
 		r.enter(PhaseReview)
 
 		fixTag := fmt.Sprintf("fix-round-%d", iteration)
-		var rebuttal string
+		var rebuttal, delivered string
 		var disputed review.Findings
 		findings, comment, err := r.finishReview(iteration)
 		if err == nil && findings.Blocking() == 0 && r.coverage.wholeReviewDue() {
@@ -689,8 +690,12 @@ func (r *run) execute() (*Result, error) {
 					return res, err
 				}
 				if settled {
-					if rebuttal != "" && r.headSHA == disputed.HeadSHA {
-						if err := r.recordDispute(res, iteration, disputed, rebuttal); err != nil {
+					if rebuttal != "" {
+						if r.headSHA != disputed.HeadSHA {
+							// Suggestion commits moved the published head. Keep the
+							// rebuttal locally, never post it against the new head.
+							res.DisputeHeadSHA, res.DisputeText = disputed.HeadSHA, rebuttal
+						} else if err := r.recordDispute(res, iteration, disputed, rebuttal); err != nil {
 							return res, err
 						}
 						res.DisputeAccepted = true
@@ -726,7 +731,11 @@ func (r *run) execute() (*Result, error) {
 
 		r.enter(PhaseFix)
 		preFixSHA := currentSHA
-		step, err := r.fixStep(fixTag, fixRoundPrompt(r.prompt, comment))
+		fixComment := comment
+		if delivered != "" {
+			fixComment = review.WithoutDeliveredNotes(comment, delivered)
+		}
+		step, err := r.fixStep(fixTag, fixRoundPrompt(r.prompt, fixComment))
 		if err != nil {
 			return res, err
 		}
@@ -748,7 +757,7 @@ func (r *run) execute() (*Result, error) {
 					if r.o.DivergenceScan {
 						r.traceFix(iteration, preFixSHA, step.head, step.first)
 					}
-					disputed, rebuttal = findings, dispute.text
+					disputed, rebuttal, delivered = findings, dispute.text, comment
 					if !r.o.Offline {
 						if err := r.recordDispute(res, iteration, disputed, rebuttal); err != nil {
 							return res, err
@@ -908,6 +917,7 @@ func (r *run) recordDispute(res *Result, round int, findings review.Findings, di
 	if err != nil {
 		return err
 	}
+	res.DisputeHeadSHA = findings.HeadSHA
 	res.DisputeText = dispute
 	res.DisputeCommentURL = commentURL
 	res.DisputeCommentPosted = commentPosted
