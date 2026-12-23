@@ -17,6 +17,7 @@ func TestResumeKeepsTheSavedBranchTargetAfterAPRIsOpened(t *testing.T) {
 	root := t.TempDir()
 	meta := runTarget{
 		Schema:     runTargetSchema,
+		BaseSHA:    "base-sha",
 		Repo:       "acme/api",
 		Branch:     "feature/crumb-tray",
 		BaseBranch: "main",
@@ -56,6 +57,7 @@ exit 1
 func TestResumeRefusesTargetOverrides(t *testing.T) {
 	meta := runTarget{
 		Schema:     runTargetSchema,
+		BaseSHA:    "base-sha",
 		Repo:       "acme/api",
 		Branch:     "feature/crumb-tray",
 		BaseBranch: "main",
@@ -101,6 +103,7 @@ func TestRunTargetRoundTrip(t *testing.T) {
 	pr := gh.FullPR{Number: 42}
 	want := runTarget{
 		Schema:     runTargetSchema,
+		BaseSHA:    "base-sha",
 		Repo:       "acme/api",
 		Number:     42,
 		Branch:     "feature/crumb-tray",
@@ -143,7 +146,7 @@ func targetForTest(number int, branchOnly bool) target.Target {
 // run's directory must never satisfy a local-head resume.
 func TestRunTargetMetadataPinsALocalHead(t *testing.T) {
 	tgt := targetForTest(0, true)
-	meta := newRunTarget(Options{Repo: "acme/api", LocalHead: true, HeadSHA: "abc123"}, tgt, "main")
+	meta := newRunTarget(Options{Repo: "acme/api", LocalHead: true, HeadSHA: "abc123"}, tgt, "main", "base-sha")
 	if meta.LocalHead != "abc123" {
 		t.Fatalf("LocalHead = %q, want the pinned sha", meta.LocalHead)
 	}
@@ -164,7 +167,7 @@ func TestRunTargetMetadataPinsALocalHead(t *testing.T) {
 		t.Fatal("a different pinned sha was accepted")
 	}
 
-	online := newRunTarget(Options{Repo: "acme/api"}, tgt, "main")
+	online := newRunTarget(Options{Repo: "acme/api"}, tgt, "main", "base-sha")
 	fromOnline := Options{Repo: "acme/api", LocalHead: true}
 	if err := applyRunTarget(&fromOnline, online); err == nil {
 		t.Fatal("an online run's directory satisfied a local-head resume")
@@ -172,7 +175,7 @@ func TestRunTargetMetadataPinsALocalHead(t *testing.T) {
 
 	pr := gh.FullPR{Number: 42, Title: "Keep report context", URL: "https://example.invalid/pr/42"}
 	pr.Author.Login = "example-user"
-	prMeta := runTarget{Schema: runTargetSchema, Repo: "acme/api", Number: 42,
+	prMeta := runTarget{Schema: runTargetSchema, BaseSHA: "base-sha", Repo: "acme/api", Number: 42,
 		Branch: "feature/crumb-tray", BaseBranch: "main", LocalHead: "abc123", PR: &pr}
 	if err := prMeta.validate(); err != nil {
 		t.Fatalf("a local PR head did not validate: %v", err)
@@ -226,7 +229,7 @@ func TestValidateRequiresTheLocalHeadFields(t *testing.T) {
 func TestResumeRequiresMatchingReviewScope(t *testing.T) {
 	previous := Previous{HeadSHA: "earlier", TargetSHA: "fix", Report: "a finding"}
 	o := Options{Repo: "acme/api", Previous: &previous}
-	meta := newRunTarget(o, targetForTest(42, false), "main")
+	meta := newRunTarget(o, targetForTest(42, false), "main", "base-sha")
 	path := filepath.Join(t.TempDir(), "target.json")
 	if err := writeRunTarget(path, meta); err != nil {
 		t.Fatal(err)
@@ -247,5 +250,22 @@ func TestResumeRequiresMatchingReviewScope(t *testing.T) {
 	saved.Previous = nil
 	if err := applyRunTarget(&o, saved); err == nil {
 		t.Fatal("accepted a whole review as a follow-up")
+	}
+}
+
+func TestResumeRejectsRewoundComparisonBoundary(t *testing.T) {
+	run, _, _, g, head := fakeVerifier(t, goodComment, false)
+	runTestGit(t, run.worktree, "commit", "--allow-empty", "-qm", "Second base")
+	base := runTestGit(t, run.worktree, "rev-parse", "HEAD")
+	runTestGit(t, run.worktree, "commit", "--allow-empty", "-qm", "Feature")
+	tgt := targetForTest(42, false)
+	tgt.PR.HeadRefOid = runTestGit(t, run.worktree, "rev-parse", "HEAD")
+	o := Options{Repo: "acme/api", ResumeRun: run.output}
+	if err := applyRunTarget(&o, newRunTarget(o, tgt, "main", base)); err != nil {
+		t.Fatal(err)
+	}
+	r := Runner{Git: g}
+	if _, _, err := r.checkout(context.Background(), o, run, tgt, "main", head); !errors.Is(err, ErrResumeUnusable) {
+		t.Fatalf("resume after base rewind: %v", err)
 	}
 }

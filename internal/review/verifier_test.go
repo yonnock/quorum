@@ -117,7 +117,7 @@ None.
 `
 	run, env, opts, g, head := fakeVerifier(t, filtered, false)
 	err := (&Runner{Git: g}).verify(context.Background(), Options{ReviewTimeout: 5 * time.Second},
-		run, env, opts, "verify", head, nil, NopReporter{})
+		run, env, opts, promptMeta{HeadSHA: head}, nil, NopReporter{})
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
@@ -148,7 +148,7 @@ None.
 `
 	run, env, opts, g, head := fakeVerifier(t, added, false)
 	err := (&Runner{Git: g}).verify(context.Background(), Options{ReviewTimeout: 5 * time.Second},
-		run, env, opts, "verify", head, nil, NopReporter{})
+		run, env, opts, promptMeta{HeadSHA: head}, nil, NopReporter{})
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
@@ -164,7 +164,7 @@ None.
 func TestVerifierFailsClosedWhenItChangesTheWorktree(t *testing.T) {
 	run, env, opts, g, head := fakeVerifier(t, goodComment, true)
 	err := (&Runner{Git: g}).verify(context.Background(), Options{ReviewTimeout: 5 * time.Second},
-		run, env, opts, "verify", head, nil, NopReporter{})
+		run, env, opts, promptMeta{HeadSHA: head}, nil, NopReporter{})
 	if !errors.Is(err, ErrVerifierInvalid) || !strings.Contains(err.Error(), "untracked changes") {
 		t.Fatalf("verify error = %v, want dirty-worktree ErrVerifierInvalid", err)
 	}
@@ -173,7 +173,7 @@ func TestVerifierFailsClosedWhenItChangesTheWorktree(t *testing.T) {
 func TestVerifierFailsClosedAfterTwoMalformedReports(t *testing.T) {
 	run, env, opts, g, head := fakeVerifier(t, "not a review report\n", false)
 	err := (&Runner{Git: g}).verify(context.Background(), Options{ReviewTimeout: 5 * time.Second},
-		run, env, opts, "verify", head, nil, NopReporter{})
+		run, env, opts, promptMeta{HeadSHA: head}, nil, NopReporter{})
 	if !errors.Is(err, ErrVerifierInvalid) || !strings.Contains(err.Error(), "after 2 attempts") {
 		t.Fatalf("verify error = %v, want two-attempt ErrVerifierInvalid", err)
 	}
@@ -197,11 +197,33 @@ func TestVerifierFailsClosedWhenTheEngineSucceedsWithoutAReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := (&Runner{Git: g}).verify(context.Background(), Options{ReviewTimeout: 5 * time.Second},
-		run, env, opts, "verify", head, nil, NopReporter{})
+		run, env, opts, promptMeta{HeadSHA: head}, nil, NopReporter{})
 	if !errors.Is(err, ErrVerifierInvalid) || !strings.Contains(err.Error(), "after 2 attempts") {
 		t.Fatalf("verify error = %v, want two-attempt ErrVerifierInvalid", err)
 	}
 	if _, statErr := os.Stat(run.comment); !os.IsNotExist(statErr) {
 		t.Fatalf("a final comment exists after a failed verification: %v", statErr)
+	}
+}
+
+func TestVerifierSavesCombinedReportBeforePublication(t *testing.T) {
+	const prefix = "## Summary\n\nNo findings.\n\n## Blockers\nNone.\n## Critical\nNone.\n## Suggestions\n"
+	const whole = prefix + "None.\n## Questions\nNone.\n"
+	const follow = prefix + "- Check the tray.\n## Questions\n- Which size?\n"
+	run, env, opts, g, head := fakeVerifier(t, whole, false)
+	o := Options{ReviewTimeout: 5 * time.Second, FinalHead: head, FollowUpReport: follow}
+	meta := promptMeta{HeadSHA: head, Author: "example-user"}
+	if err := (&Runner{Git: g}).verify(context.Background(), o, run, env, opts, meta, nil, NopReporter{}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(run.comment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	var f Findings
+	f.countFindings(body)
+	if f.Blocking() != 0 || f.Suggestions != 1 || f.Questions != 1 || !strings.Contains(body, "@example-user") || !strings.Contains(body, f.Summary()) || strings.Contains(body, "No findings.") || !strings.Contains(body, "Check the tray.") || !strings.Contains(body, "Which size?") {
+		t.Fatalf("inconsistent saved review: %+v\n%s", f, body)
 	}
 }

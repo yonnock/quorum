@@ -20,6 +20,12 @@ import (
 // needs no fix session. When Git leaves unmerged paths, the shared fix session
 // resolves the active merge before the normal test and push barriers run.
 func (r *run) ensureBaseCurrent() (bool, error) {
+	return r.updateBase(true)
+}
+
+// updateBase allows outdated test results only when another gate must run
+// before publication. CI repairs and terminal suggestion merges push next.
+func (r *run) updateBase(acceptOutdated bool) (bool, error) {
 	if !r.o.ResolveConflicts {
 		return false, nil
 	}
@@ -49,7 +55,13 @@ func (r *run) ensureBaseCurrent() (bool, error) {
 			return false, err
 		}
 	}
-	return r.mergeOutdatedBase(base, baseSHA)
+	updated, err := r.mergeOutdatedBase(base, baseSHA)
+	if err == nil && updated && r.o.Offline {
+		if err := r.testsGreen(acceptOutdated); err != nil {
+			return false, err
+		}
+	}
+	return updated, err
 }
 
 func (r *run) mergeOutdatedBase(base, baseSHA string) (bool, error) {
@@ -125,16 +137,13 @@ func (r *run) finishBaseUpdate(base, baseSHA, preSHA, label string) (bool, error
 	return r.publishBaseUpdate(preSHA, afterSHA, fixOutcome{}, label)
 }
 
-// publishBaseUpdate records, tests and publishes a merge of the base. step is
+// publishBaseUpdate records and publishes a merge of the base. step is
 // the conflict session that resolved it; zero for a merge git made alone.
 func (r *run) publishBaseUpdate(preSHA, afterSHA string, step fixOutcome, label string) (bool, error) {
 	r.recordRound(label, preSHA)
 	if r.o.Offline {
 		if step.tag != "" {
 			r.queueFixComment(step, label, preSHA)
-		}
-		if err := r.ensureTestsGreen(); err != nil {
-			return false, err
 		}
 		if r.o.DivergenceScan {
 			r.traceCIFix(preSHA, afterSHA, step.first)

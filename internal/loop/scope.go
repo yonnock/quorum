@@ -16,6 +16,7 @@ const wholeReviewLimit = 2
 
 // coverage is what the finished reviews of this run have looked at.
 type coverage struct {
+	base   string // base tip used by that review, not the current tracking ref
 	head   string // the head the latest review covered; empty before the first
 	report string // its verified report
 	// followUp is true when that review only looked at the commits since the
@@ -27,7 +28,7 @@ type coverage struct {
 
 // record adds a finished review.
 func (c *coverage) record(findings review.Findings, report string, followUp bool) {
-	c.head, c.report, c.followUp = findings.HeadSHA, report, followUp
+	c.head, c.base, c.report, c.followUp = findings.HeadSHA, findings.BaseSHA, report, followUp
 	if !followUp {
 		c.whole++
 		c.clean = findings.Blocking() == 0
@@ -48,7 +49,7 @@ func (c *coverage) wholeReviewDue() bool {
 // of this branch has seen beside its own, and a git error.
 func (r *run) previousReview() *review.Previous {
 	c := r.coverage
-	if r.wholeNext || c.head == "" || c.report == "" {
+	if r.wholeNext || c.head == "" || c.base == "" || c.report == "" {
 		return nil
 	}
 	head, err := r.p.Git.RevParse(r.ctx, r.worktree, "HEAD")
@@ -59,14 +60,14 @@ func (r *run) previousReview() *review.Previous {
 		return nil
 	}
 	base := "origin/" + r.pr.BaseRefName
-	before, err := r.p.Git.MergeBase(r.ctx, r.worktree, base, c.head)
+	before, err := r.p.Git.MergeBase(r.ctx, r.worktree, c.base, c.head)
 	if err != nil {
 		return nil
 	}
 	if after, err := r.p.Git.MergeBase(r.ctx, r.worktree, base, head); err != nil || after != before {
 		return nil
 	}
-	return &review.Previous{HeadSHA: c.head, TargetSHA: head, Report: c.report}
+	return &review.Previous{HeadSHA: c.head, TargetSHA: head, BoundarySHA: before, Report: c.report}
 }
 
 // reviewWhole runs the review of the whole change that follows a clean review
@@ -82,7 +83,5 @@ func (r *run) reviewWhole(round int) (review.Findings, string, error) {
 	if findings.HeadSHA != followUp.head {
 		return review.Findings{}, "", fmt.Errorf("whole review covered %s, not the follow-up head %s", findings.HeadSHA, followUp.head)
 	}
-	comment = findings.MergeNonblocking(comment, followUp.report)
-	r.coverage.report = comment
 	return findings, comment, nil
 }

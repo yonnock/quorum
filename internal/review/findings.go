@@ -353,13 +353,38 @@ func headings(text string) map[string]bool {
 	return out
 }
 
+// Merge the two verified reports before recording changes, counting or posting.
+func mergeVerifiedNotes(path, followUp string, meta promptMeta) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	author := meta.Author
+	if meta.BranchOnly {
+		author = ""
+	}
+	var findings Findings
+	merged := findings.MergeNonblocking(string(data), followUp, author)
+	if err := os.WriteFile(path, []byte(merged), 0o644); err != nil {
+		return err
+	}
+	return validateComment(path)
+}
+
 // MergeNonblocking keeps the whole review authoritative for blocking findings
 // while carrying over distinct Suggestions and Questions from the same head.
-func (f *Findings) MergeNonblocking(whole, followUp string) string {
+func (f *Findings) MergeNonblocking(whole, followUp, author string) string {
+	suggestions, questions := countSection(whole, "Suggestions"), countSection(whole, "Questions")
 	whole = updateNotes(whole, followUp, "Suggestions", true)
 	whole = updateNotes(whole, followUp, "Questions", true)
-	f.Suggestions = countSection(whole, "Suggestions")
-	f.Questions = countSection(whole, "Questions")
+	f.countFindings(whole)
+	if f.Suggestions != suggestions || f.Questions != questions {
+		summary := "Review of the whole change: " + f.Summary() + "."
+		if author != "" {
+			summary = "@" + author + ", review of the whole change: " + f.Summary() + "."
+		}
+		whole = replaceSection(whole, "Summary", summary)
+	}
 	return whole
 }
 
@@ -399,6 +424,10 @@ func updateNotes(whole, followUp, heading string, merge bool) string {
 	if len(merged) == 0 {
 		merged = []string{"None."}
 	}
+	return replaceSection(whole, heading, strings.Join(merged, "\n"))
+}
+
+func replaceSection(whole, heading, body string) string {
 	lines := strings.Split(whole, "\n")
 	var out []string
 	inside, written := false, false
@@ -406,7 +435,7 @@ func updateNotes(whole, followUp, heading string, merge bool) string {
 		if m := headingRe.FindStringSubmatch(line); m != nil {
 			inside = strings.EqualFold(strings.TrimSpace(m[1]), heading)
 			if inside && !written {
-				out = append(out, line, "", strings.Join(merged, "\n"), "")
+				out = append(out, line, "", body, "")
 				written = true
 			}
 		}

@@ -152,6 +152,11 @@ type Options struct {
 	// Previous narrows the review to the commits made since an earlier one.
 	// Nil reviews the whole change.
 	Previous *Previous
+	// FinalHead pins a whole review to the follow-up whose verified notes
+	// it includes in the final report.
+	FinalHead      string
+	FollowUpReport string
+	resumeBase     string // original base tip read from the saved reviewer metadata
 
 	Post             bool
 	KeepWorktree     bool
@@ -169,12 +174,14 @@ type Options struct {
 
 // Previous is the review a follow-up review builds on.
 type Previous struct {
-	HeadSHA   string `json:"head_sha"`   // the head it covered
-	TargetSHA string `json:"target_sha"` // the descendant checked when selecting this scope
-	Report    string `json:"report"`     // its verified report
+	HeadSHA     string `json:"head_sha"`     // the head it covered
+	BoundarySHA string `json:"boundary_sha"` // merge base covered by the earlier review
+	TargetSHA   string `json:"target_sha"`   // the descendant checked when selecting this scope
+	Report      string `json:"report"`       // its verified report
 }
 
 type Result struct {
+	ScopeExpanded           bool // a base change at checkout required a whole review
 	RunDir                  string
 	CommentFile             string
 	CommentBody             string
@@ -261,11 +268,6 @@ func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
 		return nil, fmt.Errorf("create private TMPDIR: %w", err)
 	}
 	defer removeTmp()
-	if o.ResumeRun == "" {
-		if err := writeRunTarget(run.target, newRunTarget(o, tgt, baseBranch)); err != nil {
-			return nil, fmt.Errorf("write run target metadata: %w", err)
-		}
-	}
 	if removed > 0 {
 		rep.Info(fmt.Sprintf("gc: removed %d old cache dir(s)", removed))
 	}
@@ -284,6 +286,25 @@ func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
 	reviewedBase, reviewedHead, err := r.checkout(ctx, o, run, tgt, baseBranch, baseRef)
 	if err != nil {
 		return nil, err
+	}
+	// Fetching the base can change the boundary after the loop picked
+	// the scope. Never reuse incremental output across that change.
+	expanded := false
+	if o.Previous != nil {
+		boundary, err := r.Git.MergeBase(ctx, run.worktree, reviewedBase, reviewedHead)
+		if err != nil || boundary != o.Previous.BoundarySHA {
+			if o.ResumeRun != "" {
+				return nil, fmt.Errorf("%w: follow-up comparison boundary changed", ErrResumeUnusable)
+			}
+			rep.Info("comparison boundary changed; reviewing the whole change")
+			o.Previous = nil
+			expanded = true
+		}
+	}
+	if o.ResumeRun == "" {
+		if err := writeRunTarget(run.target, newRunTarget(o, tgt, baseBranch, reviewedBase)); err != nil {
+			return nil, fmt.Errorf("write run target metadata: %w", err)
+		}
 	}
 	env, err := rundir.Isolate(ctx, r.Git, run.worktree, tmpDir, o.UseDirenv, o.DirenvBin)
 	if err != nil {
@@ -322,7 +343,7 @@ func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
 			rep.Warn(fmt.Sprintf("environment setup rewrote tracked files, tolerating exactly that content: %s",
 				strings.Join(setupChanges.paths(), ", ")))
 		}
-		if err := r.runReviewers(ctx, o, run, env, eng, baseRef, rep); err != nil {
+		if err := r.runReviewers(ctx, o, run, env, eng, reviewedBase, rep); err != nil {
 			return nil, &RunDirError{RunDir: run.root, Err: err}
 		}
 	}
@@ -359,19 +380,15 @@ func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
 		return nil, err
 	}
 
-	prompt := aggregatorPrompt(promptMeta{
+	meta := promptMeta{
 		URL: pr.URL, Title: pr.Title, Author: pr.Author.Login, BaseRef: baseRef,
 		BaseSHA: reviewedBase, HeadSHA: reviewedHead, BaseDriftNote: driftNote,
 		Branch: pr.HeadRefName, BranchOnly: tgt.BranchOnly, Rules: o.Rules, Since: o.since(),
-	})
-	if err := r.aggregate(ctx, o, run, env, eng, prompt, len(indices), rep); err != nil {
+	}
+	if err := r.aggregate(ctx, o, run, env, eng, aggregatorPrompt(meta), len(indices), rep); err != nil {
 		return nil, &RunDirError{RunDir: run.root, Err: err}
 	}
-	if err := r.verify(ctx, o, run, env, eng, verifierPrompt(promptMeta{
-		URL: pr.URL, Title: pr.Title, Author: pr.Author.Login, BaseRef: baseRef,
-		BaseSHA: reviewedBase, HeadSHA: reviewedHead,
-		Branch: pr.HeadRefName, BranchOnly: tgt.BranchOnly, Rules: o.Rules, Since: o.since(),
-	}), reviewedHead, setupChanges, rep); err != nil {
+	if err := r.verify(ctx, o, run, env, eng, meta, setupChanges, rep); err != nil {
 		return nil, &RunDirError{RunDir: run.root, Err: err}
 	}
 	commentBody, err := os.ReadFile(run.comment)
@@ -380,7 +397,8 @@ func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
 	}
 
 	res := &Result{
-		RunDir: run.root, CommentFile: run.comment,
+		ScopeExpanded: expanded,
+		RunDir:        run.root, CommentFile: run.comment,
 		CommentBody:             string(commentBody),
 		VerificationChangesFile: run.changes,
 	}
@@ -474,6 +492,9 @@ func (o Options) runDir(number int, branch string) (runPaths, error) {
 // and head SHAs that the reviewers will actually see.
 func (r *Runner) checkout(ctx context.Context, o Options, run runPaths, tgt target.Target, baseBranch, baseRef string) (baseSHA, headSHA string, err error) {
 	pr := tgt.PR
+	if o.FinalHead != "" && pr.HeadRefOid != o.FinalHead {
+		return "", "", fmt.Errorf("%w: whole review expected %s, resolved %s", ErrHeadDrifted, o.FinalHead, pr.HeadRefOid)
+	}
 	if o.ResumeRun != "" {
 		if _, err := os.Stat(run.output); err != nil {
 			return "", "", fmt.Errorf("%w: output directory does not exist: %s", ErrResumeUnusable, run.output)
@@ -489,10 +510,20 @@ func (r *Runner) checkout(ctx context.Context, o Options, run runPaths, tgt targ
 		if err != nil {
 			return "", "", err
 		}
+		if o.FinalHead != "" && head != o.FinalHead {
+			return "", "", fmt.Errorf("%w: whole review expected %s, checkout is %s", ErrHeadDrifted, o.FinalHead, head)
+		}
 		if o.Previous != nil && (head != o.Previous.TargetSHA || head != pr.HeadRefOid) {
 			return "", "", fmt.Errorf("%w: follow-up checkout %s does not match expected head %s and resolved head %s", ErrHeadDrifted, head, o.Previous.TargetSHA, pr.HeadRefOid)
 		}
-		return base, head, nil
+		if base != o.resumeBase {
+			before, oldErr := r.Git.MergeBase(ctx, run.worktree, o.resumeBase, head)
+			after, newErr := r.Git.MergeBase(ctx, run.worktree, base, head)
+			if oldErr != nil || newErr != nil || before != after {
+				return "", "", fmt.Errorf("%w: the reviewed base comparison changed", ErrResumeUnusable)
+			}
+		}
+		return o.resumeBase, head, nil
 	}
 
 	if err := r.Git.FetchBranch(ctx, o.RepoRoot, baseBranch); err != nil {
@@ -886,7 +917,8 @@ func (r *Runner) aggregate(ctx context.Context, o Options, run runPaths, env env
 // The model may refine the report, but HEAD and the complete porcelain status
 // must remain unchanged. Any repository mutation fails immediately; malformed
 // report output gets one retry. Nothing is posted before both gates pass.
-func (r *Runner) verify(ctx context.Context, o Options, run runPaths, env envexec.Env, eng engine.Reviewer, prompt, expectedHead string, setup setupDrift, rep Reporter) error {
+func (r *Runner) verify(ctx context.Context, o Options, run runPaths, env envexec.Env, eng engine.Reviewer, meta promptMeta, setup setupDrift, rep Reporter) error {
+	prompt, expectedHead := verifierPrompt(meta), meta.HeadSHA
 	logPath := filepath.Join(run.output, "verifier.log")
 	var lastErr error
 	appendEvent(run.output, PhaseVerify)
@@ -931,6 +963,11 @@ func (r *Runner) verify(ctx context.Context, o Options, run runPaths, env envexe
 		case validationErr != nil:
 			lastErr = validationErr
 		default:
+			if o.FollowUpReport != "" {
+				if err := mergeVerifiedNotes(run.comment, o.FollowUpReport, meta); err != nil {
+					return err
+				}
+			}
 			if err := writeVerificationChanges(run.candidate, run.comment, run.changes); err != nil {
 				return err
 			}
@@ -1037,6 +1074,9 @@ func (o Options) validate() error {
 	}
 	if o.LocalHead && (o.Branch == "" || o.HeadSHA == "" || o.BaseBranch == "") {
 		return fmt.Errorf("a local head review needs a branch, a head SHA and a base branch")
+	}
+	if (o.FinalHead != "") != (o.FollowUpReport != "") || (o.FinalHead != "" && o.Previous != nil) {
+		return fmt.Errorf("a final whole review needs the follow-up head and report and no incremental scope")
 	}
 	if o.Previous != nil && (o.Previous.HeadSHA == "" || o.Previous.TargetSHA == "" || o.Previous.Report == "") {
 		return fmt.Errorf("a follow-up review needs the target head, the previous head and the report of the previous one")

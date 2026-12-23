@@ -37,11 +37,12 @@ func scopeRun(t *testing.T, maxIter int, blockers []int, onReview func(f *baseUp
 			}
 		}
 		scopes, heads = append(scopes, since), append(heads, o.HeadSHA)
+		base := f.git(f.worktree, "rev-parse", "origin/main")
 		if onReview != nil {
 			onReview(f, n+1)
 		}
 		return &review.Result{
-			Findings:    review.Findings{HeadSHA: o.HeadSHA, Blockers: blockers[n]},
+			Findings:    review.Findings{HeadSHA: o.HeadSHA, BaseSHA: base, Blockers: blockers[n]},
 			CommentBody: "report of " + o.HeadSHA,
 		}, nil
 	})
@@ -218,7 +219,7 @@ func checkFollowUpRebuttal(t *testing.T, opts Options, wholeCritical int, wholeE
 			since = o.Previous.HeadSHA
 		}
 		scopes, heads = append(scopes, since), append(heads, o.HeadSHA)
-		findings := review.Findings{HeadSHA: o.HeadSHA, Critical: 1}
+		findings := review.Findings{HeadSHA: o.HeadSHA, BaseSHA: f.git(f.worktree, "rev-parse", "origin/main"), Critical: 1}
 		comment := "## Critical\n- Check missing."
 		if len(heads) == 2 {
 			comment += "\n## Suggestions\n- Earlier suggestion\n## Questions\n- Earlier question?"
@@ -234,6 +235,9 @@ func checkFollowUpRebuttal(t *testing.T, opts Options, wholeCritical int, wholeE
 		if len(heads) == 3 && wholeCritical == 0 {
 			findings.Critical = 0
 			comment = "## Critical\nNone.\n## Suggestions\nNone.\n## Questions\nNone."
+		}
+		if o.FollowUpReport != "" {
+			comment = findings.MergeNonblocking(comment, o.FollowUpReport, "")
 		}
 		return &review.Result{Findings: findings, CommentBody: comment}, nil
 	})
@@ -279,11 +283,54 @@ func TestWholeReviewKeepsDistinctFollowUpNotesForTriage(t *testing.T) {
 	const whole = prefix + "* Shared\n- Another\n## Questions\nNone."
 	f := newBaseUpdateRepo(t)
 	r := f.run(reviewerFunc(func(_ context.Context, o review.Options) (*review.Result, error) {
-		return &review.Result{Findings: review.Findings{HeadSHA: o.HeadSHA, Suggestions: 2}, CommentBody: whole}, nil
+		if o.FinalHead != f.featureSHA || o.FollowUpReport != follow || o.Previous != nil {
+			t.Errorf("wrong whole review scope: %+v", o)
+		}
+		got := review.Findings{HeadSHA: o.HeadSHA}
+		body := got.MergeNonblocking(whole, o.FollowUpReport, "")
+		return &review.Result{Findings: got, CommentBody: body}, nil
 	}), 2)
 	r.coverage = coverage{head: f.featureSHA, report: follow, followUp: true, whole: 1}
 	got, body, err := r.reviewWhole(2)
 	if err != nil || got.Suggestions != 3 || got.Questions != 1 || strings.Count(body, "Shared") != 1 || !strings.Contains(body, "Extra\n  with detail") || !strings.Contains(body, "- Why?") || strings.Contains(body, "## Questions\nNone.") || r.coverage.report != body {
 		t.Fatalf("merged findings = %+v, %v\n%s", got, err, body)
+	}
+}
+
+func TestBaseRewindExposesPreviouslyExcludedCommits(t *testing.T) {
+	f := newBaseUpdateRepo(t)
+	old := f.git(f.worktree, "rev-parse", "origin/main")
+	base := f.advanceBase()
+	f.git(f.worktree, "merge", "--quiet", "--no-edit", base)
+	head := f.git(f.worktree, "rev-parse", "HEAD")
+	r := f.run(nil, 2)
+	r.coverage.record(review.Findings{BaseSHA: base, HeadSHA: head}, "first report", false)
+	f.git(f.worktree, "commit", "--allow-empty", "-qm", "Fix a finding")
+	if prev := r.previousReview(); prev == nil || prev.BoundarySHA != base {
+		t.Fatalf("expected a follow-up before rewind: %+v", prev)
+	}
+	f.git(f.worktree, "update-ref", "refs/remotes/origin/main", old, base)
+	if prev := r.previousReview(); prev != nil {
+		t.Fatalf("follow-up would skip newly exposed commits: %+v", prev)
+	}
+}
+
+func TestOfflineBaseMergeAcceptsOutdatedTestsOnlyBetweenRounds(t *testing.T) {
+	for _, publish := range []bool{false, true} {
+		f := newBaseUpdateRepo(t)
+		f.advanceBase()
+		r := f.run(nil, 2)
+		r.o.Offline = true
+		r.o.TestCmd = "exit 75"
+		if publish {
+			if err := r.refreshBaseAfterCIFix(); !errors.Is(err, ErrTestsRed) || r.testRuns != maxOutdatedRuns {
+				t.Fatalf("publication gate: %v after %d runs", err, r.testRuns)
+			}
+		} else if updated, err := r.ensureBaseCurrent(); err != nil || !updated || r.testRuns != 1 {
+			t.Fatalf("intermediate merge: updated %v, %v after %d runs", updated, err, r.testRuns)
+		}
+		if head := f.git(f.origin, "rev-parse", "refs/heads/feature"); head != f.featureSHA {
+			t.Fatal("outdated merge was published")
+		}
 	}
 }

@@ -68,6 +68,9 @@ func (r *run) startReviewWith(round int, resumeDir string) {
 	opts := r.reviewOptions()
 	opts.ResumeRun = resumeDir
 	opts.Previous = r.previousReview()
+	if r.wholeNext {
+		opts.FinalHead, opts.FollowUpReport = r.coverage.head, r.coverage.report
+	}
 	br.followUp = opts.Previous != nil
 	go func() {
 		res, err := r.p.Review.Run(ctx, opts)
@@ -172,7 +175,7 @@ func (r *run) finishReview(round int) (review.Findings, string, error) {
 		}
 	}
 
-	r.coverage.record(out.res.Findings, out.res.CommentBody, br.followUp)
+	r.coverage.record(out.res.Findings, out.res.CommentBody, br.followUp && !out.res.ScopeExpanded)
 	r.wholeNext = false
 	return out.res.Findings, out.res.CommentBody, nil
 }
@@ -338,14 +341,14 @@ func (r *run) waitCIGreen(refreshBase bool) error {
 // waiting on such a head ends with required checks that never report. No
 // review runs at this point: the fix discarded it.
 func (r *run) refreshBaseAfterCIFix() error {
-	updated, err := r.ensureBaseCurrent()
+	updated, err := r.updateBase(false)
 	if err != nil || !updated || !r.o.Offline {
 		return err
 	}
 	// An offline base update stays local until the run converges. This wait
 	// is for the pushed head, though, so the merge has to reach the remote
 	// now, and with it whatever the update queued for the pull request. The
-	// update already passed the local gate, see publishBaseUpdate.
+	// update already passed the local gate, see updateBase.
 	if err := r.pushBranchWithFixes(); err != nil {
 		return err
 	}

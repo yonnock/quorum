@@ -169,3 +169,13 @@ func TestFollowUpRefusesRewriteBeforeTargetResolution(t *testing.T) {
 		t.Fatalf("checkout error = %v, want head drift", err)
 	}
 }
+
+func TestFinalWholeReviewRefusesDifferentResolvedHead(t *testing.T) {
+	tgt := targetForTest(42, false)
+	tgt.PR.HeadRefOid = "new-head"
+	o := Options{FinalHead: "reviewed-head", FollowUpReport: "earlier report"}
+	_, _, err := (&Runner{Git: fakeReviewGit(t)}).checkout(context.Background(), o, runPaths{}, tgt, "main", "origin/main")
+	if !errors.Is(err, ErrHeadDrifted) {
+		t.Fatalf("checkout error = %v, want head drift before review", err)
+	}
+}

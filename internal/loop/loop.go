@@ -805,12 +805,16 @@ func (r *run) execute() (*Result, error) {
 
 		// The base may have moved during the round. Re-checking here, while no
 		// review is running, keeps the next review on an up-to-date head.
-		if _, err := r.ensureBaseCurrent(); err != nil {
+		updated, err := r.ensureBaseCurrent()
+		if err != nil {
 			return res, err
 		}
 		if r.o.Offline {
-			if err := r.ensureRoundTestsGreen(); err != nil {
-				return res, err
+			// A base merge already ran this round's gate.
+			if !updated {
+				if err := r.ensureRoundTestsGreen(); err != nil {
+					return res, err
+				}
 			}
 			// Test repairs can move the local head after the first check above.
 			// Refresh the base before starting a review of those new commits.
