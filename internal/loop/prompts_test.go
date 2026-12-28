@@ -200,6 +200,8 @@ func TestFinalDescriptionPromptDescribesStateWithoutHistory(t *testing.T) {
 		"materially departs from that intent",
 		"one short blockquote",
 		"Do not exaggerate",
+		"repository PR template, it decides the format",
+		"directly below the first section if there is a template",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("final description prompt is missing %q", want)
