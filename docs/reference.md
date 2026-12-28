@@ -177,10 +177,12 @@ review model writes a local PR-description candidate. It receives the precompute
 original body, may consult at most three relevant files, and has a three-minute
 generation timeout. Diffs above 2 MiB are replaced by a diffstat; the pass must
 omit behavior claims it cannot verify. The result describes the final
-implementation, not the sequence of findings and fixes. It keeps relevant
-links, rollout notes, test instructions and screenshots. When the final
+implementation, not the sequence of findings and fixes. If the base branch has
+a PR template (`PULL_REQUEST_TEMPLATE.md` in `.github/`, the root or `docs/`),
+the result follows its headings and guidance. It keeps relevant links, rollout
+notes, test instructions and screenshots. When the final
 behavior, scope or architecture materially departs from the original direction,
-it adds one short warning at the top. Refinements and bug fixes do not trigger
+it adds one short warning at the top, or below the first section of a template. Refinements and bug fixes do not trigger
 that warning. Immediately before writing, quorum re-reads the PR and rejects
 the candidate if the description or head changed during the run; otherwise it
 replaces the remote description. `POST=0`, `--local` and branch-only runs skip

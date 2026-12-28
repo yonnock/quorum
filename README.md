@@ -151,7 +151,8 @@ moved the head, one more review checks the repaired result. `--online` (or
 
 After a posted PR run converges with green CI, a fresh read-only pass writes a
 local PR-description candidate that describes the final implementation rather
-than the review and fix history. It preserves still-relevant links and
+than the review and fix history. It follows the PR template on the base branch,
+if the repository has one, and preserves still-relevant links and
 instructions. If the final implementation materially departs from the original
 direction, it adds one short, calm warning at the top. Immediately before
 writing, quorum re-reads the PR: if the description was edited or the head

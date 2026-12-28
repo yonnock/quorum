@@ -327,6 +327,44 @@ printf '%s\n' '{"text":"Bounds retry attempts."}'
 	}
 }
 
+func TestFinalDescriptionInputCarriesTheTemplateOfTheBase(t *testing.T) {
+	r, _, _ := descriptionFixture(t, "Bound retries.", "Bounds retries.")
+	template := filepath.Join(r.worktree, ".github", "PULL_REQUEST_TEMPLATE.md")
+	if err := os.MkdirAll(filepath.Dir(template), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(template, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		descriptionTestGit(t, r.worktree, "add", ".github")
+		descriptionTestGit(t, r.worktree, "commit", "-qm", "Change template")
+	}
+	const label = "Repository PR template"
+
+	// A template that only the pull request adds is part of the diff, not the format.
+	commit("## From the pull request\n")
+	input, err := r.finalDescriptionInput(io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(input, label) {
+		t.Fatalf("the pull request set its own format:\n%.500s", input)
+	}
+
+	commit("## What changes?\n")
+	descriptionTestGit(t, r.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")
+	commit("## Rewritten by the pull request\n")
+	input, err = r.finalDescriptionInput(io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(input, label+" (the format to follow):\n\n## What changes?") {
+		t.Fatalf("input does not open with the template of the base:\n%.500s", input)
+	}
+}
+
 func TestFinalDescriptionInputLargeDiffUsesStat(t *testing.T) {
 	r, _, _ := descriptionFixture(t, "Bound retries.", "Bounds retries.")
 	if err := os.WriteFile(filepath.Join(r.worktree, "large.txt"), []byte(strings.Repeat("fixture line\n", finalDescriptionDiffCap/10)), 0o644); err != nil {
